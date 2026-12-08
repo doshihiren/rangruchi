@@ -1,6 +1,6 @@
 import secrets
 from datetime import date
-from flask import Blueprint, request, session, abort, jsonify
+from flask import Blueprint, request, session, abort, jsonify, render_template
 from psycopg2.extras import RealDictCursor, Json
 from db import DBConn, fetchone, fetchall
 from recurring_task_scheduler import today_ist
@@ -68,6 +68,10 @@ def locked_task(cur, task_id):
     if t["archived_at"] and not owner:
         abort(404)
     return t
+
+@internal_tasks_bp.get("/")
+def page():
+    return render_template("internal_tasks.html")
 
 @internal_tasks_bp.get("/data")
 def listing():
