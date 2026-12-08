@@ -13,7 +13,10 @@
     </button>
   </div>
 
-  <nav class="flex gap-4 mb-4"><strong>Payment Follow-ups</strong><a class="text-blue-600 font-bold" href="{{ url_for('internal_tasks.page') }}">Internal Tasks</a></nav>
+  <nav class="grid grid-cols-2 gap-2 mb-5 p-2 bg-white border border-slate-200 rounded-xl shadow-sm" aria-label="Follow-up sections">
+<a href="{{ request.script_root }}/followups" aria-current="page" class="flex items-center justify-center gap-2 rounded-lg px-3 py-3 text-sm font-bold bg-slate-800 text-white"><i class="ti ti-phone-call"></i> Payment Follow-ups</a>
+<a href="{{ url_for('internal_tasks.page') }}"  class="flex items-center justify-center gap-2 rounded-lg px-3 py-3 text-sm font-bold bg-blue-100 text-blue-800 border border-blue-300 hover:bg-blue-200"><i class="ti ti-list-check"></i> Internal Tasks</a>
+</nav>
 
   <!-- Tiles -->
   <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
