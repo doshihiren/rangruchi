@@ -13,6 +13,8 @@
     </button>
   </div>
 
+  <nav class="flex gap-4 mb-4"><strong>Payment Follow-ups</strong><a class="text-blue-600 font-bold" href="{{ url_for('internal_tasks.page') }}">Internal Tasks</a></nav>
+
   <!-- Tiles -->
   <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
     {% for lbl,cnt,bg,href in [('Today',counts.today,'#854f0b','today'),('Overdue',counts.overdue,'#a32d2d','overdue')] %}
