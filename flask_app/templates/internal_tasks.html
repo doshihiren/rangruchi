@@ -3,7 +3,10 @@
 {% block content %}
 <div class="p-4 md:p-6 max-w-screen-xl mx-auto" id="tasks-app">
 <header class="mb-4"><h1 class="text-2xl font-bold">Internal Task Manager</h1><p class="text-slate-500">Manage internal work separately from payment recovery.</p></header>
-<nav class="flex gap-4 mb-4"><a class="text-blue-600" href="{{ request.script_root }}/followups">Payment Follow-ups</a><strong>Internal Tasks</strong></nav>
+<nav class="grid grid-cols-2 gap-2 mb-5 p-2 bg-white border border-slate-200 rounded-xl shadow-sm" aria-label="Follow-up sections">
+<a href="{{ request.script_root }}/followups"  class="flex items-center justify-center gap-2 rounded-lg px-3 py-3 text-sm font-bold bg-slate-100 text-slate-700 hover:bg-slate-200"><i class="ti ti-phone-call"></i> Payment Follow-ups</a>
+<a href="{{ url_for('internal_tasks.page') }}" aria-current="page" class="flex items-center justify-center gap-2 rounded-lg px-3 py-3 text-sm font-bold bg-blue-700 text-white"><i class="ti ti-list-check"></i> Internal Tasks</a>
+</nav>
 <div id="task-error" role="alert" class="text-red-700 mb-3"></div>
 <div id="task-counts" class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4"></div>
 <div class="flex flex-wrap gap-2 mb-4">
@@ -53,7 +56,7 @@ body.append(node('h3','Remarks','font-bold'));for(const c of result.comments)bod
 if(canAct){const input=node('textarea','','border rounded p-2 w-full');input.placeholder='Add progress remark';body.append(input,btn('Add remark',async()=>{await api('/'+id+'/update',{action:'comment',body:input.value});await detail(id);}));}
 body.append(node('h3','Activity history','font-bold'));for(const h of result.history)body.append(node('p',(h.username||'System')+' | '+h.created_at+' | '+h.action+' '+JSON.stringify(h.details||{}),'text-sm border-b py-1'));if(!dd.open)dd.showModal();}
 form.onsubmit=e=>{e.preventDefault();guard(async()=>{const body=Object.fromEntries(new FormData(form));if(editing)body.action='edit';await api(editing?'/'+editing.id+'/update':'/create',body);fd.close();await load();});};
-$('new-task').onclick=()=>guard(async()=>openForm(null));$('cancel-form').onclick=()=>fd.close();$('close-detail').onclick=()=>dd.close();$('scope').onchange=()=>guard(load);for(const id of ['search','status-filter','priority-filter','due-filter'])$(id).oninput=()=>{if(data)render();};guard(load);
+$('new-task').onclick=()=>guard(async()=>openForm(null));$('cancel-form').onclick=()=>fd.close();$('close-detail').onclick=()=>dd.close();$('scope').onchange=()=>guard(load);for(const id of ['search','status-filter','priority-filter','due-filter'])$(id).oninput=()=>{if(data)render();};const params=new URLSearchParams(location.search);const filter=params.get('status');if([...$('status-filter').options].some(o=>o.value===filter))$('status-filter').value=filter;guard(async()=>{await load();const id=params.get('task');if(id&&/^\d+$/.test(id))await detail(id);});
 })();
 </script>
 {% endblock %}
