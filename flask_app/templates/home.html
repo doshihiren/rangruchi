@@ -27,6 +27,33 @@
   <div class="bg-red-50 border border-red-200 rounded-lg p-4 mb-5 text-red-700 text-sm">⚠️ {{ error }}</div>
   {% endif %}
 
+  {% if role in ('Owner','User') %}
+  <section class="bg-white border-2 border-blue-200 rounded-xl p-4 md:p-5 mb-6 shadow-sm">
+    <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
+      <div><h2 class="text-lg font-extrabold text-blue-900"><i class="ti ti-list-check"></i> My Internal Tasks</h2><p class="text-xs text-slate-500">Tasks assigned to you, including recurring work</p></div>
+      <a href="{{ url_for('internal_tasks.page') }}" class="bg-blue-700 hover:bg-blue-800 text-white rounded-lg px-4 py-2 font-bold text-sm">Open Internal Tasks &rarr;</a>
+    </div>
+    <div id="home-task-counts" class="grid grid-cols-2 md:grid-cols-4 gap-2 mb-3" aria-live="polite">Loading tasks...</div>
+    <div id="home-task-list" class="divide-y text-sm"></div>
+  </section>
+  <script>
+  (() => {
+    const root={{ url_for('internal_tasks.page')|tojson }};
+    const counts=document.getElementById('home-task-counts'), list=document.getElementById('home-task-list');
+    const el=(tag,text,cls)=>{const n=document.createElement(tag);n.textContent=text;n.className=cls||'';return n;};
+    const iso=v=>{const d=new Date(v);return Number.isNaN(+d)?'':d.toISOString().slice(0,10);};
+    fetch({{ url_for('internal_tasks.listing',scope='mine')|tojson }},{credentials:'same-origin',cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.json();}).then(d=>{
+      const open=d.tasks.filter(t=>t.status!=='Completed');
+      const metrics=[['Open',open.length,'bg-blue-50 text-blue-800',''],['Due Today',open.filter(t=>iso(t.due_date)===d.today).length,'bg-amber-50 text-amber-800','Due Today'],['Overdue',open.filter(t=>iso(t.due_date)<d.today).length,'bg-red-50 text-red-800','Overdue'],['Completed',d.tasks.length-open.length,'bg-green-50 text-green-800','Completed']];
+      counts.replaceChildren();
+      for(const [label,num,cls,filter] of metrics){const a=el('a','','rounded-lg p-3 '+cls);a.href=root+(filter?'?status='+encodeURIComponent(filter):'');a.append(el('div',label,'text-xs font-bold'),el('strong',num,'text-2xl'));counts.append(a);}
+      for(const t of open.slice(0,5)){const a=el('a','','flex flex-wrap justify-between gap-2 py-3 hover:bg-slate-50');a.href=root+'?task='+encodeURIComponent(t.id);const title=el('span',t.title+(t.recurrence_id?' · Recurring':''),'font-semibold text-slate-800');const due=el('span',iso(t.due_date)+' · '+t.priority+' · '+(iso(t.due_date)<d.today?'Overdue':t.status),iso(t.due_date)<d.today?'text-red-700':'text-slate-500');a.append(title,due);list.append(a);}
+      if(!open.length)list.append(el('p','No pending internal tasks.','text-slate-500 py-2'));
+    }).catch(()=>{counts.textContent='Unable to load internal tasks. Open the Task Manager to retry.';});
+  })();
+  </script>
+  {% endif %}
+
   <!-- TOP 3 KPI CARDS -->
   {% if role in ('Owner','Admin') %}
 <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
