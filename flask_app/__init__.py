@@ -5,11 +5,25 @@ import os, sys, urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 def create_app():
+    from dotenv import load_dotenv
+    load_dotenv()
     app = Flask(__name__)
     app.secret_key = os.environ.get("APP_SECRET_KEY", "recoveryos-secret-2026")
     app.config["SESSION_TYPE"] = "filesystem"
     app.config["SESSION_PERMANENT"] = False
 
+    if os.getenv("APP_ENV") == "beta":
+        from config import DB_NAME, DB_USER
+        if DB_NAME != "tally_erp_beta" or DB_USER != "rangruchi_beta_app":
+            raise RuntimeError("Unsafe beta database configuration")
+        if not os.getenv("APP_SECRET_KEY"):
+            raise RuntimeError("Beta secret key required")
+        app.config.update(SESSION_COOKIE_NAME="rangruchi_beta_session", SESSION_FILE_DIR=os.path.join(os.path.dirname(os.path.dirname(__file__)), "flask_session"))
+        from flask import request, abort
+        @app.before_request
+        def block_beta_external_actions():
+            if request.path.startswith("/admin/sync") or request.path == "/admin/save-settings":
+                abort(403)
     Session(app)
 
     # Indian number format filter
@@ -56,5 +70,8 @@ def create_app():
     app.register_blueprint(api_bp)
     app.register_blueprint(ledger_pdf_bp)
     app.register_blueprint(invoices_bp)
+
+    from flask_app.routes.internal_tasks import internal_tasks_bp
+    app.register_blueprint(internal_tasks_bp)
 
     return app
