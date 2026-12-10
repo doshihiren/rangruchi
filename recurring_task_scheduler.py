@@ -1,14 +1,14 @@
 """Generate scheduled occurrences independently of task completion."""
 import calendar
 from datetime import date, datetime, timedelta
-from zoneinfo import ZoneInfo
+from datetime import timezone
 import os
 from psycopg2.extras import RealDictCursor
 from db import DBConn
 from config import DB_NAME
 
 def today_ist():
-    return datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    return datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
 
 def next_occurrence(anchor, current, frequency, interval):
     if not 1 <= interval <= 365:
@@ -24,13 +24,17 @@ def next_occurrence(anchor, current, frequency, interval):
 
 def generate_due(today=None):
     today = today or today_ist()
-    if os.getenv("APP_ENV") != "beta" or DB_NAME != "tally_erp_beta":
-        raise RuntimeError("Beta scheduler requires the beta environment")
+    environment = os.getenv("APP_ENV", "production")
+    expected = {"beta": "tally_erp_beta", "production": "tally_erp"}.get(environment)
+    if expected is None or DB_NAME != expected:
+        raise RuntimeError("Scheduler environment/database mismatch")
+    if environment == "production" and os.getenv("ENABLE_PRODUCTION_TASK_SCHEDULER") != "1":
+        raise RuntimeError("Production scheduler requires explicit enable flag")
     count = 0
     with DBConn() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             cur.execute("SELECT current_database() AS name")
-            if cur.fetchone()["name"] != "tally_erp_beta":
+            if cur.fetchone()["name"] != expected:
                 raise RuntimeError("Unexpected database")
             cur.execute("""
                 SELECT * FROM internal_task_recurrences r
