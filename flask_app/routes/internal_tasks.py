@@ -92,7 +92,9 @@ def listing():
     for t in rows:
         dates=[v for v in (t["due_date"],t["next_followup_date"]) if v is not None]
         t["work_bucket"] = ("done" if t["archived_at"] else "approval" if t["status"]=="Completed" else "today" if today in dates else "overdue" if any(v<today for v in dates) else "pending")
-    return jsonify(tasks=rows,schedules=schedules,users=users,owner=owner,user_id=uid,csrf=session["task_csrf"],today=today_ist().isoformat())
+    response=jsonify(tasks=rows,schedules=schedules,users=users,owner=owner,user_id=uid,csrf=session["task_csrf"],today=today_ist().isoformat())
+    response.headers["Cache-Control"]="no-store"
+    return response
 
 @internal_tasks_bp.post("/create")
 def create():
@@ -180,9 +182,8 @@ def update(task_id):
                 history(cur,task_id,uid,"Edited",{"before":{k:str(t[k]) for k in ("title","description","related_party","priority","due_date","assignee_id")},"after":{"title":title,"description":description,"related_party":party,"priority":priority,"due_date":str(due),"assignee_id":assignee}})
             elif action in ("archive","done"):
                 if t["creator_id"]!=uid: abort(403)
-                if t["status"]!="Completed": abort(409)
                 cur.execute("UPDATE internal_tasks SET archived_at=now(),archived_by=%s,updated_at=now() WHERE id=%s",(uid,task_id))
-                history(cur,task_id,uid,"Done")
+                history(cur,task_id,uid,"Done",{"previous_status":t["status"],"direct_closure":t["status"]!="Completed"})
             elif action=="reopen":
                 if t["creator_id"]!=uid: abort(403)
                 if t["status"]!="Completed": abort(409)
