@@ -18,17 +18,33 @@
 {% if session.module_access == "both" %}<a href="{{ url_for('internal_tasks.page') }}"  class="flex items-center justify-center gap-2 rounded-lg px-3 py-3 text-sm font-bold bg-blue-100 text-blue-800 border border-blue-300 hover:bg-blue-200"><i class="ti ti-list-check"></i> Internal Tasks</a>{% endif %}
 </nav>
 
-  <!-- Tiles -->
-  <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
-    {% for lbl,cnt,bg,href in [('Today',counts.today,'#854f0b','today'),('Overdue',counts.overdue,'#a32d2d','overdue')] %}
-    <a href="/followups?tab={{ href }}" class="tile block rounded-xl p-4 text-white relative overflow-hidden" style="background:{{ bg }};">
-      <div class="text-xs font-bold uppercase tracking-widest opacity-75 mb-1">{{ lbl }}</div>
-      <div class="text-3xl font-extrabold leading-none" style="font-family:'Space Grotesk',sans-serif;">{{ cnt }}</div>
+  <!-- Unified payment and internal task counters -->
+  <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
+    {% for lbl,cnt,bg,href in [('Payment Today',counts.today,'#854f0b','today'),('Payment Overdue',counts.overdue,'#a32d2d','overdue')] %}
+    <a href="/followups?tab={{ href }}" class="tile block rounded-xl p-4 text-white min-h-[84px]" style="background:{{ bg }};">
+      <div class="text-xs font-bold uppercase tracking-wide opacity-90 mb-1">{{ lbl }}</div>
+      <div class="text-3xl font-extrabold leading-none">{{ cnt }}</div>
     </a>
     {% endfor %}
+    {% if session.module_access == "both" %}
+    <a href="{{ url_for('internal_tasks.page',status='Today') }}" class="tile block rounded-xl p-4 text-white min-h-[84px]" style="background:#1d4ed8">
+      <div class="text-xs font-bold uppercase tracking-wide opacity-90 mb-1">Internal Tasks Today</div>
+      <div id="task-today-count" class="text-3xl font-extrabold leading-none">—</div>
+    </a>
+    <a href="{{ url_for('internal_tasks.page',status='Overdue') }}" class="tile block rounded-xl p-4 text-white min-h-[84px]" style="background:#9f1239">
+      <div class="text-xs font-bold uppercase tracking-wide opacity-90 mb-1">Internal Tasks Overdue</div>
+      <div id="task-overdue-count" class="text-3xl font-extrabold leading-none">—</div>
+    </a>
+    {% endif %}
   </div>
-
-  {% if session.module_access == "both" %}<div id="followup-task-counts" class="grid grid-cols-2 gap-3 mb-4"></div><p id="combined-followup-count" class="text-sm font-bold mb-4"></p><script>fetch({{ url_for("internal_tasks.listing",scope="all")|tojson }},{cache:"no-store"}).then(r=>r.ok?r.json():null).then(d=>{if(!d)return;const open=d.tasks.filter(t=>t.status!=="Completed");const iso=v=>v?new Date(v).toISOString().slice(0,10):"";const today=open.filter(t=>t.work_bucket==='today');const late=open.filter(t=>t.work_bucket==='overdue');document.getElementById('combined-followup-count').textContent='Combined today + overdue: '+({{ counts.today|int }}+{{ counts.overdue|int }}+today.length+late.length);for(const [label,n,status] of [["Internal Tasks Today",today.length,"Today"],["Internal Tasks Overdue",late.length,"Overdue"]]){const a=document.createElement("a");a.className="bg-blue-100 text-blue-900 rounded-xl p-4 font-bold";a.textContent=label+": "+n;a.href={{ url_for("internal_tasks.page")|tojson }}+"?status="+encodeURIComponent(status);document.getElementById("followup-task-counts").append(a);}});</script>{% endif %}
+  {% if session.module_access == "both" %}
+  <div class="flex flex-wrap gap-3 items-center mb-4 text-sm">
+    <span id="combined-followup-count" class="font-bold text-slate-700">Combined today + overdue: —</span>
+    <a id="task-unread-link" href="{{ url_for('internal_tasks.page',status='Unread Remarks') }}" hidden class="rounded-full bg-red-600 text-white px-3 py-1 font-bold"></a>
+  </div>
+  <script>
+  (()=>{let loading=false;async function updateTaskCounters(){if(loading||document.hidden)return;loading=true;try{const r=await fetch({{ url_for("internal_tasks.listing",scope="all")|tojson }},{cache:"no-store"});if(!r.ok)return;const d=await r.json();const today=d.tasks.filter(t=>t.work_bucket==='today').length,late=d.tasks.filter(t=>t.work_bucket==='overdue').length,unread=d.tasks.reduce((n,t)=>n+Number(t.unread_count||0),0);document.getElementById('task-today-count').textContent=today;document.getElementById('task-overdue-count').textContent=late;document.getElementById('combined-followup-count').textContent='Combined today + overdue: '+({{ counts.today|int }}+{{ counts.overdue|int }}+today+late);const link=document.getElementById('task-unread-link');link.hidden=!unread;link.textContent='🔔 '+unread+' unread remarks';}catch(e){}finally{loading=false;}}updateTaskCounters();setInterval(updateTaskCounters,15000);document.addEventListener('visibilitychange',updateTaskCounters);})();
+  </script>{% endif %}
   <!-- Search -->
   <div class="mb-3">
     <form method="GET" class="flex gap-2">
