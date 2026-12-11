@@ -41,7 +41,7 @@
             <tr>
               <th class="px-4 py-3 text-left">Username</th>
               <th class="px-4 py-3 text-left">Role</th>
-              <th class="px-4 py-3 text-left">Status</th>
+              <th class="px-4 py-3 text-left">Module access</th><th class="px-4 py-3 text-left">Status</th>
               <th class="px-4 py-3 text-left">Reset Password</th>
             </tr>
           </thead>
@@ -59,7 +59,7 @@
                   {{ u.role }}
                 </span>
               </td>
-              <td class="px-4 py-3">
+              <td class="px-4 py-3">{% if u.role != "Owner" %}<form method="POST" action="{{ url_for('admin.module_access') }}"><input type="hidden" name="module_csrf" value="{{ session.module_csrf }}"><input type="hidden" name="user_id" value="{{ u.id }}"><select name="module_access" class="border rounded p-1">{% for value,label in [("payment","Payment"),("task","Task"),("both","Both")] %}<option value="{{ value }}" {{ "selected" if u.module_access==value else "" }}>{{ label }}</option>{% endfor %}</select><button class="text-blue-700 font-bold p-1">Save</button></form>{% else %}Both{% endif %}</td><td class="px-4 py-3">
                 <span class="text-xs {{ 'text-green-600 font-semibold' if u.is_active else 'text-red-500' }}">
                   {{ 'Active' if u.is_active else 'Inactive' }}
                 </span>
@@ -103,7 +103,7 @@
           <input type="password" name="password" required placeholder="Min 6 characters"
             class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-400">
         </div>
-        <input type="hidden" name="role" value="User">
+        <input type="hidden" name="role" value="User"><input type="hidden" name="module_csrf" value="{{ session.module_csrf }}"><label class="block text-sm font-bold">Module access<select name="module_access" class="block w-full border rounded p-2"><option value="both">Payment + Task</option><option value="payment">Payment only</option><option value="task">Task only</option></select></label>
         <div>
           <label class="text-xs font-bold text-slate-500 uppercase block mb-1">Display Name (optional)</label>
           <input type="text" name="tally_name" placeholder="Full name for display"
