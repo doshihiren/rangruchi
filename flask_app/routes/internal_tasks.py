@@ -15,7 +15,7 @@ def authorize():
     if not session.get("logged_in"):
         abort(401)
     user = fetchone("SELECT id,role,module_access FROM users WHERE id=%s AND is_active", (session.get("user_id"),))
-    if not user or user["role"] not in ("Owner", "User") or user["module_access"] not in ("task","both"):
+    if not user or user["module_access"] not in ("task","both"):
         abort(403)
     from flask import g
     g.task_user = user
@@ -88,6 +88,9 @@ def listing():
     rows = fetchall("SELECT t.*,u.username AS assignee,c.username AS creator,c.role AS creator_role FROM internal_tasks t LEFT JOIN users u ON u.id=t.assignee_id LEFT JOIN users c ON c.id=t.creator_id WHERE " + " AND ".join(where) + " ORDER BY t.due_date NULLS LAST,t.id DESC", tuple(params))
     schedules = fetchall("SELECT * FROM internal_task_recurrences WHERE creator_id=%s OR assignee_id=%s ORDER BY id DESC", (uid,uid))
     users = fetchall("SELECT id,username,role FROM users WHERE is_active AND module_access IN ('task','both') ORDER BY username")
+    for t in rows:
+        unread = fetchone("SELECT COUNT(*) AS n FROM internal_task_comments WHERE task_id=%s AND author_id<>%s AND id>COALESCE((SELECT last_read_comment_id FROM internal_task_read_receipts WHERE task_id=%s AND user_id=%s),0)", (t["id"],uid,t["id"],uid))
+        t["unread_count"] = unread["n"]
     return jsonify(tasks=rows,schedules=schedules,users=users,owner=owner,user_id=uid,csrf=session["task_csrf"],today=today_ist().isoformat())
 
 @internal_tasks_bp.post("/create")
@@ -144,8 +147,13 @@ def update(task_id):
     with DBConn() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             t=locked_task(cur,task_id)
-            if t["archived_at"]: abort(409)
             action=data.get("action")
+            if action=="read":
+                try: last=int(data.get("last_id",0))
+                except (ValueError,TypeError): abort(400)
+                cur.execute("INSERT INTO internal_task_read_receipts(task_id,user_id,last_read_comment_id) SELECT %s,%s,COALESCE(MAX(id),0) FROM internal_task_comments WHERE task_id=%s AND id<=%s ON CONFLICT(task_id,user_id) DO UPDATE SET last_read_comment_id=GREATEST(internal_task_read_receipts.last_read_comment_id,EXCLUDED.last_read_comment_id),updated_at=now()", (task_id,uid,task_id,last))
+                return jsonify(ok=True)
+            if t["archived_at"]: abort(409)
             if action=="comment":
                 body=data.get("body")
                 if not isinstance(body,str) or not 1<=len(body.strip())<=10000: abort(400)
