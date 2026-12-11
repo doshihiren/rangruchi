@@ -126,23 +126,7 @@ def ensure_assignment_reminders(party_name=None, username=None):
 
 # ── Main followups route ──────────────────────────────────────────────────────
 
-@followups_bp.route("/followups")
-@login_required
-def followups():
-    ensure_assignment_reminders(username=session.get("username", ""))
-    fh, fp  = get_fu_filter()
-    wh, wp  = get_ticket_filter()
-    un      = session.get("username","")
-    role    = session.get("role","")
-    tab     = request.args.get("tab","today")
-    search  = request.args.get("q","").strip()
-    aging   = request.args.get("aging","").strip()
-    if aging in ("120 ","120"): aging = "120+"
-    period  = request.args.get("period","").strip()
-
-    # Today and Overdue are the only tabs rendered in followups.html.
-    # Resolve the latest follow-up once per normalized party, then load only
-    # actionable rows. Do not execute full queries for unused tabs on every GET.
+def payment_due_rows(username):
     latest_ids_sql = """
         SELECT DISTINCT ON (
             REGEXP_REPLACE(UPPER(TRIM(party_name)), '[[:space:]]+', ' ', 'g')
@@ -168,7 +152,26 @@ def followups():
         AND f.next_followup_date <= CURRENT_DATE
         ORDER BY f.next_followup_date ASC, f.priority DESC
     """)
-    due_df = run_query(sql, (un,))
+    return run_query(sql, (username,))
+
+@followups_bp.route("/followups")
+@login_required
+def followups():
+    ensure_assignment_reminders(username=session.get("username", ""))
+    fh, fp  = get_fu_filter()
+    wh, wp  = get_ticket_filter()
+    un      = session.get("username","")
+    role    = session.get("role","")
+    tab     = request.args.get("tab","today")
+    search  = request.args.get("q","").strip()
+    aging   = request.args.get("aging","").strip()
+    if aging in ("120 ","120"): aging = "120+"
+    period  = request.args.get("period","").strip()
+
+    # Today and Overdue are the only tabs rendered in followups.html.
+    # Resolve the latest follow-up once per normalized party, then load only
+    # actionable rows. Do not execute full queries for unused tabs on every GET.
+    due_df = payment_due_rows(un)
     due_rows = due_df.to_dict("records") if not due_df.empty else []
     today_d = date.today()
     today_fu = [r for r in due_rows if r.get("next_followup_date") == today_d]
