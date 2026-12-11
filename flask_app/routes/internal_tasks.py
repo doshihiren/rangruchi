@@ -32,7 +32,13 @@ def actor():
     return g.task_user["id"], g.task_user["role"] == "Owner"
 
 def payload():
-    data = request.get_json(silent=True)
+    if request.mimetype == "multipart/form-data":
+        if request.content_length is None or request.content_length > MAX_ATTACHMENT_BYTES + 262144: abort(413)
+        import json
+        try: data=json.loads(request.form.get("payload",""))
+        except (ValueError,TypeError): abort(400)
+    else:
+        data = request.get_json(silent=True)
     if not isinstance(data, dict):
         abort(400)
     return data
@@ -119,6 +125,7 @@ def create():
     except (ValueError,TypeError,KeyError,OverflowError):
         abort(400)
     if frequency and any(abs((v-start).days)>36500 for v in (due,reminder) if v is not None): abort(400)
+    attachment = optional_attachment()
     group = str(uuid4()) if len(selected)>1 else None
     ids=[]
     with DBConn() as conn:
@@ -136,6 +143,7 @@ def create():
                 task=cur.fetchone()["id"]
                 ids.append(task)
                 history(cur,task,uid,"Created",recurrence=recurrence)
+                if attachment: save_attachment(cur,task,uid,attachment)
     return jsonify(id=ids[0],ids=ids),201
 
 @internal_tasks_bp.get("/<int:task_id>")
@@ -163,10 +171,13 @@ def update(task_id):
                 return jsonify(ok=True)
             if t["archived_at"]: abort(409)
             if action=="comment":
-                body=data.get("body")
-                if not isinstance(body,str) or not 1<=len(body.strip())<=10000: abort(400)
-                cur.execute("INSERT INTO internal_task_comments(task_id,author_id,body) VALUES (%s,%s,%s)",(task_id,uid,body.strip()))
-                history(cur,task_id,uid,"Comment added")
+                body=data.get("body","")
+                attachment=optional_attachment()
+                if not isinstance(body,str) or len(body.strip())>10000 or (not body.strip() and not attachment): abort(400)
+                if body.strip():
+                    cur.execute("INSERT INTO internal_task_comments(task_id,author_id,body) VALUES (%s,%s,%s)",(task_id,uid,body.strip()))
+                    history(cur,task_id,uid,"Comment added")
+                if attachment: save_attachment(cur,task_id,uid,attachment,notify=not bool(body.strip()))
             elif action=="status":
                 status=data.get("status")
                 if status not in STATUSES: abort(400)
@@ -176,6 +187,7 @@ def update(task_id):
                     history(cur,task_id,uid,"Status changed",{"from":t["status"],"to":status})
             elif action=="edit":
                 if t["creator_id"]!=uid: abort(403)
+                attachment=optional_attachment()
                 title,description,party,priority,due=fields(data)
                 assignee=active_assignee(cur,data.get("assignee_id",t["assignee_id"]))
                 if assignee!=t["assignee_id"]: abort(400)
@@ -184,6 +196,7 @@ def update(task_id):
                 except (ValueError,TypeError): abort(400)
                 cur.execute("UPDATE internal_tasks SET title=%s,description=%s,related_party=%s,priority=%s,due_date=%s,assignee_id=%s,next_followup_date=%s,updated_at=now() WHERE id=%s",(title,description,party,priority,due,assignee,reminder,task_id))
                 history(cur,task_id,uid,"Edited",{"before":{k:str(t[k]) for k in ("title","description","related_party","priority","due_date","assignee_id")},"after":{"title":title,"description":description,"related_party":party,"priority":priority,"due_date":str(due),"assignee_id":assignee}})
+                if attachment: save_attachment(cur,task_id,uid,attachment)
             elif action in ("archive","done"):
                 if t["creator_id"]!=uid: abort(403)
                 cur.execute("UPDATE internal_tasks SET archived_at=now(),archived_by=%s,updated_at=now() WHERE id=%s",(uid,task_id))
@@ -210,28 +223,41 @@ def stop(schedule_id):
 
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 
+def optional_attachment():
+    if request.mimetype != "multipart/form-data":
+        return None
+    if request.content_length is None or request.content_length > MAX_ATTACHMENT_BYTES + 262144:
+        abort(413)
+    files=request.files.getlist("file")
+    if not files: return None
+    if len(files)!=1 or len(request.files)!=1: abort(400)
+    file=files[0]
+    filename=secure_filename(file.filename or "")
+    if not filename or len(filename)>255: abort(400)
+    content=file.stream.read(MAX_ATTACHMENT_BYTES+1)
+    if len(content)>MAX_ATTACHMENT_BYTES: abort(413)
+    if not content: abort(400)
+    return filename,content
+
+def save_attachment(cur,task_id,uid,attachment,notify=True):
+    filename,content=attachment
+    cur.execute("INSERT INTO internal_task_attachments(task_id,uploader_id,filename,content) VALUES (%s,%s,%s,%s) RETURNING id",(task_id,uid,filename,content))
+    attachment_id=cur.fetchone()["id"]
+    if notify:
+        cur.execute("INSERT INTO internal_task_comments(task_id,author_id,body) VALUES (%s,%s,%s)",(task_id,uid,"Attachment added: "+filename))
+    history(cur,task_id,uid,"Attachment added",{"attachment_id":attachment_id})
+    return attachment_id
+
 @internal_tasks_bp.post("/<int:task_id>/attachments")
 def upload_attachment(task_id):
     uid, _ = actor()
-    # Bound multipart overhead as well as actual file bytes.
-    if request.content_length is None or request.content_length > MAX_ATTACHMENT_BYTES + 65536:
-        abort(413)
+    attachment=optional_attachment()
+    if not attachment: abort(400)
     with DBConn() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             task=locked_task(cur,task_id)
             if task["archived_at"]: abort(409)
-            file=request.files.get("file")
-            if not file or len(request.files)!=1: abort(400)
-            filename=secure_filename(file.filename or "")
-            if not filename or len(filename)>255: abort(400)
-            content=file.stream.read(MAX_ATTACHMENT_BYTES+1)
-            if len(content)>MAX_ATTACHMENT_BYTES: abort(413)
-            if not content: abort(400)
-            cur.execute("INSERT INTO internal_task_attachments(task_id,uploader_id,filename,content) VALUES (%s,%s,%s,%s) RETURNING id",(task_id,uid,filename,content))
-            attachment_id=cur.fetchone()["id"]
-            # Reuse the existing remark notification workflow for file uploads.
-            cur.execute("INSERT INTO internal_task_comments(task_id,author_id,body) VALUES (%s,%s,%s)",(task_id,uid,"Attachment added: "+filename))
-            history(cur,task_id,uid,"Attachment added",{"attachment_id":attachment_id})
+            attachment_id=save_attachment(cur,task_id,uid,attachment)
     return jsonify(id=attachment_id),201
 
 @internal_tasks_bp.get("/<int:task_id>/attachments/<int:attachment_id>")
