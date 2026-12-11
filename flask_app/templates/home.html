@@ -35,7 +35,7 @@
       <div class="rounded-xl bg-blue-50 p-4"><h3 class="font-bold mb-2"><a href="{{ url_for('internal_tasks.page') }}">Internal Tasks →</a></h3><div id="home-task-counts" class="grid grid-cols-2 gap-2">Loading...</div></div>
       {% endif %}
     </div>
-    {% if session.module_access == 'both' %}<div id="combined-count" class="font-bold text-sm mt-3"></div><h3 class="font-bold mt-4">Today's Task Reminders</h3><div id="home-task-list" class="divide-y text-sm"></div>{% endif %}
+    {% if session.module_access == 'both' %}<div id="combined-count" class="font-bold text-sm mt-3"></div><h3 class="font-bold mt-4">Today's Task Reminders &amp; New Replies</h3><div id="home-task-list" class="divide-y text-sm"></div>{% endif %}
   </section>
   {% if session.module_access == 'both' %}
   <script>
@@ -46,15 +46,15 @@
     const iso=v=>v?new Date(v).toISOString().slice(0,10):'';
     fetch({{ url_for('internal_tasks.listing',scope='all')|tojson }},{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.json();}).then(d=>{
       const open=d.tasks.filter(t=>t.status!=='Completed');
-      const today=open.filter(t=>iso(t.next_followup_date)===d.today||iso(t.due_date)===d.today);
-      const late=open.filter(t=>!today.includes(t)&&((t.due_date&&iso(t.due_date)<d.today)||(t.next_followup_date&&iso(t.next_followup_date)<d.today)));
-      const metrics=[['Today',today.length,'Today’s Reminders'],['Overdue',late.length,'Overdue'],['Pending',open.length,''],['Awaiting Approval',d.tasks.length-open.length,'Completed']];
+      const today=open.filter(t=>t.work_bucket==='today');
+      const late=open.filter(t=>t.work_bucket==='overdue');
+      const metrics=[['Today',today.length,'Today'],['Overdue',late.length,'Overdue'],['Pending',open.length,''],['Awaiting Approval',d.tasks.length-open.length,'Completed']];
       counts.replaceChildren();
       for(const [label,num,filter] of metrics){const a=el('a','','bg-white rounded p-2');a.href=root+'?scope=all&status='+encodeURIComponent(filter);a.append(el('div',label,'text-xs'),el('strong',num,'text-xl'));counts.append(a);}
       document.getElementById('combined-count').textContent='Today + overdue: '+({{ today_fu_count|default(0)|int }}+{{ missed_count|default(0)|int }}+today.length+late.length)+' combined work items';
-      for(const t of today){const a=el('a',t.title+' · '+t.creator+' → '+t.assignee+(t.unread_count?' · '+t.unread_count+' new replies':''),'block py-2 '+(t.creator_role==='Owner'?'text-orange-800 font-bold':'text-blue-800'));a.href=root+'?task='+t.id;list.append(a);}
-      if(!today.length)list.textContent='No task reminders today.';
-      for(const e of document.querySelectorAll('[data-task-user]')){const name=e.dataset.taskUser;const own=d.tasks.filter(t=>String(t.creator_id)===String(d.user_id)&&t.assignee===name);e.textContent='Tasks: '+own.length;}
+      for(const t of d.tasks.filter(t=>today.includes(t)||Number(t.unread_count))){const a=el('a',t.title+' · '+t.creator+' → '+t.assignee+(t.unread_count?' · '+t.unread_count+' new replies':''),'block py-2 '+(t.creator_role==='Owner'?'text-orange-800 font-bold':'text-blue-800'));a.href=root+'?task='+t.id;list.append(a);}
+      if(!list.children.length)list.textContent='No task reminders today.';
+      for(const e of document.querySelectorAll('[data-task-user]')){const name=e.dataset.taskUser;const own=d.tasks.filter(t=>String(t.creator_id)===String(d.user_id)&&t.assignee===name);e.textContent='Tasks: '+own.length;const link=e.closest('a');if(link){e.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();location.href=root+'?scope=created&search='+encodeURIComponent(name);});}}
     }).catch(()=>{counts.textContent='Unable to load tasks';});
   });
   </script>
