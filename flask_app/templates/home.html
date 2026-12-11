@@ -48,10 +48,10 @@
       const open=d.tasks.filter(t=>t.status!=='Completed');
       const today=open.filter(t=>t.work_bucket==='today');
       const late=open.filter(t=>t.work_bucket==='overdue');
-      const metrics=[['Today',today.length,'Today'],['Overdue',late.length,'Overdue'],['Pending',open.length,''],['Awaiting Approval',d.tasks.length-open.length,'Completed']];
+      const metrics=[['Open Tasks',open.length,'Open'],['Overdue',late.length,'Overdue'],['Today',today.length,'Today'],['Awaiting Approval',d.tasks.length-open.length,'Completed']];
       counts.replaceChildren();
       for(const [label,num,filter] of metrics){const a=el('a','','bg-white rounded p-2');a.href=root+'?scope=all&status='+encodeURIComponent(filter);a.append(el('div',label,'text-xs'),el('strong',num,'text-xl'));counts.append(a);}
-      document.getElementById('combined-count').textContent='Today + overdue: '+({{ today_fu_count|default(0)|int }}+{{ missed_count|default(0)|int }}+today.length+late.length)+' combined work items';
+      document.getElementById('combined-count').textContent='Today + overdue: '+({{ today_fu_count|default(0)|int }}+{{ missed_count|default(0)|int }}+open.length)+' combined work items';
       for(const t of d.tasks.filter(t=>today.includes(t)||Number(t.unread_count))){const a=el('a',t.title+' · '+t.creator+' → '+t.assignee+(t.unread_count?' · '+t.unread_count+' new replies':''),'block py-2 '+(t.creator_role==='Owner'?'text-orange-800 font-bold':'text-blue-800'));a.href=root+'?task='+t.id;list.append(a);}
       if(!list.children.length)list.textContent='No task reminders today.';
       for(const e of document.querySelectorAll('[data-task-user]')){const name=e.dataset.taskUser;const own=d.tasks.filter(t=>String(t.creator_id)===String(d.user_id)&&t.assignee===name);e.textContent='Tasks: '+own.length;const link=e.closest('a');if(link){e.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();location.href=root+'?scope=created&search='+encodeURIComponent(name);});}}
