@@ -85,12 +85,13 @@ def listing():
     elif scope not in ("all","archived","done"):
         abort(400)
     where.append("t.archived_at IS NOT NULL" if scope in ("archived","done") else "t.archived_at IS NULL")
-    rows = fetchall("SELECT t.*,u.username AS assignee,c.username AS creator,c.role AS creator_role FROM internal_tasks t LEFT JOIN users u ON u.id=t.assignee_id LEFT JOIN users c ON c.id=t.creator_id WHERE " + " AND ".join(where) + " ORDER BY t.due_date NULLS LAST,t.id DESC", tuple(params))
+    rows = fetchall("SELECT t.*,u.username AS assignee,c.username AS creator,c.role AS creator_role,(SELECT COUNT(*) FROM internal_task_comments m WHERE m.task_id=t.id AND m.author_id<>%s AND m.id>COALESCE((SELECT rr.last_read_comment_id FROM internal_task_read_receipts rr WHERE rr.task_id=t.id AND rr.user_id=%s),0)) AS unread_count FROM internal_tasks t LEFT JOIN users u ON u.id=t.assignee_id LEFT JOIN users c ON c.id=t.creator_id WHERE " + " AND ".join(where) + " ORDER BY t.due_date NULLS LAST,t.id DESC", (uid,uid,*params))
     schedules = fetchall("SELECT * FROM internal_task_recurrences WHERE creator_id=%s OR assignee_id=%s ORDER BY id DESC", (uid,uid))
     users = fetchall("SELECT id,username,role FROM users WHERE is_active AND module_access IN ('task','both') ORDER BY username")
+    today=today_ist()
     for t in rows:
-        unread = fetchone("SELECT COUNT(*) AS n FROM internal_task_comments WHERE task_id=%s AND author_id<>%s AND id>COALESCE((SELECT last_read_comment_id FROM internal_task_read_receipts WHERE task_id=%s AND user_id=%s),0)", (t["id"],uid,t["id"],uid))
-        t["unread_count"] = unread["n"]
+        dates=[v for v in (t["due_date"],t["next_followup_date"]) if v is not None]
+        t["work_bucket"] = ("done" if t["archived_at"] else "approval" if t["status"]=="Completed" else "today" if today in dates else "overdue" if any(v<today for v in dates) else "pending")
     return jsonify(tasks=rows,schedules=schedules,users=users,owner=owner,user_id=uid,csrf=session["task_csrf"],today=today_ist().isoformat())
 
 @internal_tasks_bp.post("/create")
@@ -110,8 +111,9 @@ def create():
         if not isinstance(selected,list) or not 1<=len(selected)<=100:
             raise ValueError()
         selected = list(dict.fromkeys(int(v) for v in selected))
-    except (ValueError,TypeError,KeyError):
+    except (ValueError,TypeError,KeyError,OverflowError):
         abort(400)
+    if frequency and any(abs((v-start).days)>36500 for v in (due,reminder) if v is not None): abort(400)
     group = str(uuid4()) if len(selected)>1 else None
     ids=[]
     with DBConn() as conn:
