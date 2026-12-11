@@ -1,4 +1,7 @@
 import secrets
+from io import BytesIO
+from werkzeug.utils import secure_filename
+from flask import send_file
 from datetime import date
 from uuid import uuid4
 from flask import Blueprint, request, session, abort, jsonify, render_template
@@ -142,7 +145,8 @@ def detail(task_id):
             task=locked_task(cur,task_id)
             cur.execute("SELECT c.*,u.username,u.role FROM internal_task_comments c LEFT JOIN users u ON u.id=c.author_id WHERE task_id=%s ORDER BY c.id",(task_id,))
             comments=cur.fetchall()
-            return jsonify(task=task,comments=comments,history=[])
+            cur.execute("SELECT id,filename,octet_length(content) AS size,uploader_id,created_at FROM internal_task_attachments WHERE task_id=%s ORDER BY id",(task_id,))
+            return jsonify(task=task,comments=comments,attachments=cur.fetchall(),history=[])
 
 @internal_tasks_bp.post("/<int:task_id>/update")
 def update(task_id):
@@ -166,7 +170,7 @@ def update(task_id):
             elif action=="status":
                 status=data.get("status")
                 if status not in STATUSES: abort(400)
-                if t["assignee_id"]!=uid or t["status"]=="Completed": abort(403)
+                if uid not in (t["assignee_id"],t["creator_id"]) or (t["status"]=="Completed" and t["creator_id"]!=uid): abort(403)
                 if status!=t["status"]:
                     cur.execute("UPDATE internal_tasks SET status=%s,completed_at=CASE WHEN %s='Completed' THEN now() ELSE NULL END,completed_by=%s,updated_at=now() WHERE id=%s",(status,status,uid if status=="Completed" else None,task_id))
                     history(cur,task_id,uid,"Status changed",{"from":t["status"],"to":status})
@@ -203,3 +207,44 @@ def stop(schedule_id):
             cur.execute("UPDATE internal_task_recurrences SET active=false,updated_at=now() WHERE id=%s",(schedule_id,))
             history(cur,None,uid,"Schedule stopped",recurrence=schedule_id)
     return jsonify(ok=True)
+
+MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+
+@internal_tasks_bp.post("/<int:task_id>/attachments")
+def upload_attachment(task_id):
+    uid, _ = actor()
+    # Bound multipart overhead as well as actual file bytes.
+    if request.content_length is None or request.content_length > MAX_ATTACHMENT_BYTES + 65536:
+        abort(413)
+    with DBConn() as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            task=locked_task(cur,task_id)
+            if task["archived_at"]: abort(409)
+            file=request.files.get("file")
+            if not file or len(request.files)!=1: abort(400)
+            filename=secure_filename(file.filename or "")
+            if not filename or len(filename)>255: abort(400)
+            content=file.stream.read(MAX_ATTACHMENT_BYTES+1)
+            if len(content)>MAX_ATTACHMENT_BYTES: abort(413)
+            if not content: abort(400)
+            cur.execute("INSERT INTO internal_task_attachments(task_id,uploader_id,filename,content) VALUES (%s,%s,%s,%s) RETURNING id",(task_id,uid,filename,content))
+            attachment_id=cur.fetchone()["id"]
+            # Reuse the existing remark notification workflow for file uploads.
+            cur.execute("INSERT INTO internal_task_comments(task_id,author_id,body) VALUES (%s,%s,%s)",(task_id,uid,"Attachment added: "+filename))
+            history(cur,task_id,uid,"Attachment added",{"attachment_id":attachment_id})
+    return jsonify(id=attachment_id),201
+
+@internal_tasks_bp.get("/<int:task_id>/attachments/<int:attachment_id>")
+def download_attachment(task_id,attachment_id):
+    with DBConn() as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            locked_task(cur,task_id)
+            cur.execute("SELECT filename,content FROM internal_task_attachments WHERE task_id=%s AND id=%s",(task_id,attachment_id))
+            row=cur.fetchone()
+            if not row: abort(404)
+            filename=row["filename"]
+            content=bytes(row["content"])
+    response=send_file(BytesIO(content),mimetype="application/octet-stream",as_attachment=True,download_name=filename,max_age=0)
+    response.headers["Cache-Control"]="private, no-store"
+    response.headers["X-Content-Type-Options"]="nosniff"
+    return response
