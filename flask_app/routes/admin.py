@@ -1,7 +1,8 @@
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session
 from flask_app.routes.auth import login_required
 from db import query_df, execute, fetchone
-import hashlib
+import hashlib, secrets
+from flask import abort
 
 admin_bp = Blueprint("admin", __name__)
 hp = lambda p: hashlib.sha256(p.encode()).hexdigest()
@@ -31,7 +32,8 @@ def sync_allowed(f):
 @login_required
 @admin_required
 def admin():
-    users    = query_df("SELECT id,username,role,tally_name,email,is_active,created_at FROM users ORDER BY role,username").to_dict("records")
+    session.setdefault("module_csrf", secrets.token_urlsafe(32))
+    users    = query_df("SELECT id,username,role,tally_name,email,is_active,created_at,module_access FROM users ORDER BY role,username").to_dict("records")
     assigns  = query_df("SELECT * FROM salesperson_mapping ORDER BY agent_name,party_name LIMIT 100").to_dict("records")
     sync_log = query_df("SELECT * FROM sync_log ORDER BY synced_at DESC LIMIT 20").to_dict("records")
     settings = {}
@@ -61,12 +63,27 @@ def missing_contacts():
 @admin_required
 def add_user():
     f = request.form
+    if not session.get("module_csrf") or not secrets.compare_digest(session["module_csrf"],f.get("module_csrf","")): abort(403)
+    access=f.get("module_access","both")
+    if access not in ("payment","task","both"): abort(400)
     try:
-        execute("INSERT INTO users(username,password,role,tally_name,email) VALUES(%s,%s,%s,%s,%s)",
-            (f["username"],hp(f["password"]),f["role"],f.get("tally_name",""),f.get("email","")))
+        execute("INSERT INTO users(username,password,role,tally_name,email,module_access) VALUES(%s,%s,%s,%s,%s,%s)",
+            (f["username"],hp(f["password"]),"User",f.get("tally_name",""),f.get("email",""),access))
         flash(f"User {f['username']} created!", "success")
     except Exception as e:
         flash(str(e), "error")
+    return redirect(url_for("admin.admin"))
+
+@admin_bp.post("/admin/module-access")
+@login_required
+@admin_required
+def module_access():
+    f=request.form
+    if not session.get("module_csrf") or not secrets.compare_digest(session["module_csrf"],f.get("module_csrf","")): abort(403)
+    access=f.get("module_access")
+    if access not in ("payment","task","both"): abort(400)
+    execute("UPDATE users SET module_access=%s WHERE id=%s AND role<>'Owner'", (access,f.get("user_id")))
+    flash("Module access updated", "success")
     return redirect(url_for("admin.admin"))
 
 @admin_bp.route("/admin/reset-password", methods=["POST"])
