@@ -71,7 +71,7 @@ body{font-family:'Inter',sans-serif;background:#f1f5f9;}
     </div>
     <div class="bg-white/5 border-l-2 border-blue-500 pl-3 pr-2 py-2 rounded-r-lg">
       <div class="text-slate-400 text-xs mb-0.5">Signed in as</div>
-      <div class="text-white font-bold text-sm leading-tight">{{ session.username }}</div>
+      <div class="text-white font-bold text-sm leading-tight">{{ session.username }} <span id="nav-task-count" class="text-xs text-amber-300"></span></div>
       <div class="text-blue-400 text-xs font-medium mt-0.5">
         {% if session.role=='Owner' %}👑{% elif session.role=='Admin' %}🛡{% elif session.role=='Agent' %}👤{% elif session.role=='Agency' %}🏢{% else %}💼{% endif %}
         {{ session.role }}
@@ -90,6 +90,8 @@ body{font-family:'Inter',sans-serif;background:#f1f5f9;}
     {% else %}
       {% set items = [('/dashboard','ti-layout-dashboard','Home'),('/tickets','ti-ticket','Tickets'),('/followups','ti-phone-call','Follow-ups'),('/ledger','ti-book','Ledger'),('/pdc','ti-credit-card','PDC Cheques')] %}
     {% endif %}
+    {% if session.module_access == "task" %}{% set items = [] %}{% endif %}
+    {% if session.module_access in ("both","task") %}{% set items = items + [(url_for("internal_tasks.page"),"ti-list-check","Internal Tasks")] %}{% endif %}
     {% for href,icon,label in items %}
     <a href="{{ href }}" @click="sidebarOpen=false" class="nav-item {{ 'active' if request.path==href else '' }} flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-slate-400 hover:text-white text-sm font-medium">
       <i class="ti {{ icon }} text-base w-5 text-center"></i>{{ label }}
@@ -98,7 +100,7 @@ body{font-family:'Inter',sans-serif;background:#f1f5f9;}
   </nav>
 
   <div class="px-3 pb-4 pt-3 border-t border-white/10 space-y-1.5">
-    {% if session.username == 'CHIRAG' %}
+    {% if session.username == 'CHIRAG' and session.module_access != 'task' %}
     <form action="/admin/sync" method="POST" onsubmit="document.getElementById('nav-sync-btn').disabled=true; document.getElementById('nav-sync-text').innerText='Syncing... (1-2 min)'; document.getElementById('nav-sync-spinner').classList.remove('hidden'); document.getElementById('nav-sync-icon').classList.add('hidden');">
       <button id="nav-sync-btn" class="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed text-white text-xs font-bold py-2.5 rounded-lg transition">
         <svg id="nav-sync-spinner" class="hidden animate-spin h-3.5 w-3.5" viewBox="0 0 24 24" fill="none">
@@ -196,5 +198,8 @@ window.addEventListener('DOMContentLoaded',function(){
     .catch(function(){});
 });
 </script>
+{% if session.module_access in ("both","task") %}<script>
+fetch({{ url_for('internal_tasks.listing',scope='all')|tojson }},{cache:'no-store'}).then(r=>r.ok?r.json():null).then(d=>{if(d){document.getElementById('nav-task-count').textContent=' · '+d.tasks.length+' tasks';}}).catch(()=>{});
+</script>{% endif %}
 </body>
 </html>
