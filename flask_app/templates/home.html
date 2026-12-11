@@ -27,30 +27,36 @@
   <div class="bg-red-50 border border-red-200 rounded-lg p-4 mb-5 text-red-700 text-sm">⚠️ {{ error }}</div>
   {% endif %}
 
-  {% if role in ('Owner','User') %}
-  <section class="bg-white border-2 border-blue-200 rounded-xl p-4 md:p-5 mb-6 shadow-sm">
-    <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
-      <div><h2 class="text-lg font-extrabold text-blue-900"><i class="ti ti-list-check"></i> My Internal Tasks</h2><p class="text-xs text-slate-500">Tasks assigned to you, including recurring work</p></div>
-      <a href="{{ url_for('internal_tasks.page') }}" class="bg-blue-700 hover:bg-blue-800 text-white rounded-lg px-4 py-2 font-bold text-sm">Open Internal Tasks &rarr;</a>
+  <section class="bg-white border rounded-xl p-4 mb-6">
+    <h2 class="font-bold text-slate-800 mb-3">Today's work</h2>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+      <div class="rounded-xl bg-slate-100 p-4"><h3 class="font-bold mb-2">Payment Follow-ups</h3><div class="grid grid-cols-2 gap-2"><a href="/followups?tab=today" class="bg-amber-100 rounded p-3">Today <strong class="block text-2xl">{{ today_fu_count }}</strong></a><a href="/followups?tab=overdue" class="bg-red-100 rounded p-3">Overdue <strong class="block text-2xl">{{ missed_count }}</strong></a></div></div>
+      {% if session.module_access == 'both' %}
+      <div class="rounded-xl bg-blue-50 p-4"><h3 class="font-bold mb-2"><a href="{{ url_for('internal_tasks.page') }}">Internal Tasks →</a></h3><div id="home-task-counts" class="grid grid-cols-2 gap-2">Loading...</div></div>
+      {% endif %}
     </div>
-    <div id="home-task-counts" class="grid grid-cols-2 md:grid-cols-4 gap-2 mb-3" aria-live="polite">Loading tasks...</div>
-    <div id="home-task-list" class="divide-y text-sm"></div>
+    {% if session.module_access == 'both' %}<div id="combined-count" class="font-bold text-sm mt-3"></div><h3 class="font-bold mt-4">Today's Task Reminders</h3><div id="home-task-list" class="divide-y text-sm"></div>{% endif %}
   </section>
+  {% if session.module_access == 'both' %}
   <script>
-  (() => {
+  document.addEventListener('DOMContentLoaded',()=>{
     const root={{ url_for('internal_tasks.page')|tojson }};
-    const counts=document.getElementById('home-task-counts'), list=document.getElementById('home-task-list');
+    const counts=document.getElementById('home-task-counts'),list=document.getElementById('home-task-list');
     const el=(tag,text,cls)=>{const n=document.createElement(tag);n.textContent=text;n.className=cls||'';return n;};
-    const iso=v=>{const d=new Date(v);return Number.isNaN(+d)?'':d.toISOString().slice(0,10);};
-    fetch({{ url_for('internal_tasks.listing',scope='mine')|tojson }},{credentials:'same-origin',cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.json();}).then(d=>{
+    const iso=v=>v?new Date(v).toISOString().slice(0,10):'';
+    fetch({{ url_for('internal_tasks.listing',scope='all')|tojson }},{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.json();}).then(d=>{
       const open=d.tasks.filter(t=>t.status!=='Completed');
-      const metrics=[['Open',open.length,'bg-blue-50 text-blue-800',''],['Due Today',open.filter(t=>iso(t.due_date)===d.today).length,'bg-amber-50 text-amber-800','Due Today'],['Overdue',open.filter(t=>iso(t.due_date)<d.today).length,'bg-red-50 text-red-800','Overdue'],['Completed',d.tasks.length-open.length,'bg-green-50 text-green-800','Completed']];
+      const today=open.filter(t=>iso(t.next_followup_date)===d.today||iso(t.due_date)===d.today);
+      const late=open.filter(t=>!today.includes(t)&&((t.due_date&&iso(t.due_date)<d.today)||(t.next_followup_date&&iso(t.next_followup_date)<d.today)));
+      const metrics=[['Today',today.length,'Today’s Reminders'],['Overdue',late.length,'Overdue'],['Pending',open.length,''],['Awaiting Approval',d.tasks.length-open.length,'Completed']];
       counts.replaceChildren();
-      for(const [label,num,cls,filter] of metrics){const a=el('a','','rounded-lg p-3 '+cls);a.href=root+(filter?'?status='+encodeURIComponent(filter):'');a.append(el('div',label,'text-xs font-bold'),el('strong',num,'text-2xl'));counts.append(a);}
-      for(const t of open.slice(0,5)){const a=el('a','','flex flex-wrap justify-between gap-2 py-3 hover:bg-slate-50');a.href=root+'?task='+encodeURIComponent(t.id);const title=el('span',t.title+(t.recurrence_id?' · Recurring':''),'font-semibold text-slate-800');const due=el('span',iso(t.due_date)+' · '+t.priority+' · '+(iso(t.due_date)<d.today?'Overdue':t.status),iso(t.due_date)<d.today?'text-red-700':'text-slate-500');a.append(title,due);list.append(a);}
-      if(!open.length)list.append(el('p','No pending internal tasks.','text-slate-500 py-2'));
-    }).catch(()=>{counts.textContent='Unable to load internal tasks. Open the Task Manager to retry.';});
-  })();
+      for(const [label,num,filter] of metrics){const a=el('a','','bg-white rounded p-2');a.href=root+'?scope=all&status='+encodeURIComponent(filter);a.append(el('div',label,'text-xs'),el('strong',num,'text-xl'));counts.append(a);}
+      document.getElementById('combined-count').textContent='Today + overdue: '+({{ today_fu_count|default(0)|int }}+{{ missed_count|default(0)|int }}+today.length+late.length)+' combined work items';
+      for(const t of today){const a=el('a',t.title+' · '+t.creator+' → '+t.assignee+(t.unread_count?' · '+t.unread_count+' new replies':''),'block py-2 '+(t.creator_role==='Owner'?'text-orange-800 font-bold':'text-blue-800'));a.href=root+'?task='+t.id;list.append(a);}
+      if(!today.length)list.textContent='No task reminders today.';
+      for(const e of document.querySelectorAll('[data-task-user]')){const name=e.dataset.taskUser;const own=d.tasks.filter(t=>String(t.creator_id)===String(d.user_id)&&t.assignee===name);e.textContent='Tasks: '+own.length;}
+    }).catch(()=>{counts.textContent='Unable to load tasks';});
+  });
   </script>
   {% endif %}
 
@@ -135,7 +141,7 @@
       <a href="/tickets?assigned={{ u.name|urlencode }}" class="tile block bg-white rounded-xl border-2 {{ p[0] }} p-5 hover:{{ p[1] }} hover:shadow-md transition-all">
         <div class="flex items-center gap-2 mb-3 flex-wrap">
           <span class="{{ p[3] }} text-white text-xs font-bold px-3 py-1 rounded-full">{{ u.emoji }} {{ u.name }}</span>
-          <span class="text-slate-400 text-xs">{{ u.role }}</span>
+          <span class="text-slate-400 text-xs">{{ u.role }}</span>{% if session.module_access == "both" %}<span data-task-user="{{ u.name }}" class="bg-amber-100 text-amber-800 font-bold rounded px-2 py-1 text-xs">Tasks: …</span>{% endif %}
         </div>
         <div class="text-3xl font-extrabold {{ p[6] }} mb-1" style="font-family:'Space Grotesk',sans-serif;">{{ u_cnt }}</div>
         <div class="text-sm text-slate-500">parties · <strong class="{{ p[6] }}">₹{{ u_amt|indian }}</strong></div>
