@@ -15,7 +15,7 @@
 
   <nav class="grid grid-cols-2 gap-2 mb-5 p-2 bg-white border border-slate-200 rounded-xl shadow-sm" aria-label="Follow-up sections">
 <a href="{{ request.script_root }}/followups" aria-current="page" class="flex items-center justify-center gap-2 rounded-lg px-3 py-3 text-sm font-bold bg-slate-800 text-white"><i class="ti ti-phone-call"></i> Payment Follow-ups</a>
-<a href="{{ url_for('internal_tasks.page') }}"  class="flex items-center justify-center gap-2 rounded-lg px-3 py-3 text-sm font-bold bg-blue-100 text-blue-800 border border-blue-300 hover:bg-blue-200"><i class="ti ti-list-check"></i> Internal Tasks</a>
+{% if session.module_access == "both" %}<a href="{{ url_for('internal_tasks.page') }}"  class="flex items-center justify-center gap-2 rounded-lg px-3 py-3 text-sm font-bold bg-blue-100 text-blue-800 border border-blue-300 hover:bg-blue-200"><i class="ti ti-list-check"></i> Internal Tasks</a>{% endif %}
 </nav>
 
   <!-- Tiles -->
@@ -28,6 +28,7 @@
     {% endfor %}
   </div>
 
+  {% if session.module_access == "both" %}<div id="followup-task-counts" class="grid grid-cols-2 gap-3 mb-4"></div><p id="combined-followup-count" class="text-sm font-bold mb-4"></p><script>fetch({{ url_for("internal_tasks.listing",scope="all")|tojson }},{cache:"no-store"}).then(r=>r.ok?r.json():null).then(d=>{if(!d)return;const open=d.tasks.filter(t=>t.status!=="Completed");const iso=v=>v?new Date(v).toISOString().slice(0,10):"";const today=open.filter(t=>t.work_bucket==='today');const late=open.filter(t=>t.work_bucket==='overdue');document.getElementById('combined-followup-count').textContent='Combined today + overdue: '+({{ counts.today|int }}+{{ counts.overdue|int }}+today.length+late.length);for(const [label,n,status] of [["Internal Tasks Today",today.length,"Today"],["Internal Tasks Overdue",late.length,"Overdue"]]){const a=document.createElement("a");a.className="bg-blue-100 text-blue-900 rounded-xl p-4 font-bold";a.textContent=label+": "+n;a.href={{ url_for("internal_tasks.page")|tojson }}+"?status="+encodeURIComponent(status);document.getElementById("followup-task-counts").append(a);}});</script>{% endif %}
   <!-- Search -->
   <div class="mb-3">
     <form method="GET" class="flex gap-2">

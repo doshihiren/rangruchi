@@ -74,4 +74,28 @@ def create_app():
     from flask_app.routes.internal_tasks import internal_tasks_bp
     app.register_blueprint(internal_tasks_bp)
 
+    import secrets
+    from flask import request, session, abort, redirect, url_for
+    from db import fetchone
+    @app.before_request
+    def enforce_module_access():
+        if not session.get("logged_in"):
+            return
+        user = fetchone("SELECT role,module_access FROM users WHERE id=%s AND is_active", (session.get("user_id"),))
+        if not user:
+            session.clear()
+            return redirect(url_for("auth.login"))
+        session["role"] = user["role"]
+        session["module_access"] = user["module_access"]
+        if user["module_access"] in ("task","both"):
+            session.setdefault("task_csrf", secrets.token_urlsafe(32))
+        endpoint = request.endpoint or ""
+        if endpoint.startswith("internal_tasks.") and user["module_access"] == "payment":
+            abort(403)
+        if user["module_access"] == "task":
+            if endpoint == "home.dashboard":
+                return redirect(url_for("internal_tasks.page"))
+            if endpoint and endpoint != "static" and not endpoint.startswith(("auth.","internal_tasks.")):
+                abort(403)
+
     return app

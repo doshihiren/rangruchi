@@ -39,7 +39,8 @@ def generate_due(today=None):
             cur.execute("""
                 SELECT * FROM internal_task_recurrences r
                 WHERE active AND next_due_date <= %s
-                AND EXISTS (SELECT 1 FROM users u WHERE u.id=r.assignee_id AND u.is_active)
+                AND EXISTS (SELECT 1 FROM users u WHERE u.id=r.assignee_id AND u.is_active AND u.module_access IN ('task','both'))
+                AND EXISTS (SELECT 1 FROM users u WHERE u.id=r.creator_id AND u.is_active AND u.module_access IN ('task','both'))
                 ORDER BY id FOR UPDATE SKIP LOCKED
             """, (today,))
             for r in cur.fetchall():
@@ -52,12 +53,14 @@ def generate_due(today=None):
                     cur.execute("""
                         INSERT INTO internal_tasks
                         (title,description,related_party,assignee_id,creator_id,priority,
-                         due_date,recurrence_id,occurrence_date)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                         due_date,recurrence_id,occurrence_date,next_followup_date,assignment_group)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                         ON CONFLICT (recurrence_id,occurrence_date) DO NOTHING
                         RETURNING id
                     """, (r["title"],r["description"],r["related_party"],r["assignee_id"],
-                          r["creator_id"],r["priority"],due,r["id"],due))
+                          r["creator_id"],r["priority"],
+                          (due+timedelta(days=r["deadline_offset_days"]) if r["deadline_offset_days"] is not None else None) if r["phase2_dates"] else due,
+                          r["id"],due, due+timedelta(days=r["reminder_offset_days"]) if r["reminder_offset_days"] is not None else None,r["assignment_group"]))
                     row = cur.fetchone()
                     if row:
                         cur.execute("""
