@@ -104,8 +104,13 @@ def dashboard():
             w_upcoming = "AND f.next_followup_date>CURRENT_DATE AND f.next_followup_date<=CURRENT_DATE+7 AND f.status NOT IN ('Paid','Closed','Dispute')"
             p = None
 
-        today_fu    = query_df(f"{BASE_F} {w_today}    ORDER BY f.priority DESC LIMIT 20", p)
-        missed_fu   = query_df(f"{BASE_F} {w_missed}   ORDER BY f.next_followup_date DESC LIMIT 20", p)
+        from flask_app.routes.followups import payment_due_rows, ensure_assignment_reminders
+        ensure_assignment_reminders(username=un)
+        payment_due=payment_due_rows(un)
+        all_today=payment_due[payment_due["next_followup_date"]==date.today()]
+        all_missed=payment_due[payment_due["next_followup_date"]<date.today()]
+        today_fu=all_today.head(20)
+        missed_fu=all_missed.head(20)
         upcoming_fu = query_df(f"{BASE_F} {w_upcoming} ORDER BY f.next_followup_date ASC LIMIT 20", p)
 
         def get_history(party_name):
@@ -229,8 +234,8 @@ def dashboard():
             out=fmt(out), due_amount=fmt(due_amount), due7=fmt(due7), unalloc=unalloc,
             unsettled_on_account=fmt(unsettled_on_account), suspense_amount=fmt(suspense_amount),
             pdc_count=pdc_count, pdc_amount=fmt(pdc_amount),
-            today_fu_count=len(today_fu_list),
-            missed_count=len(missed_fu_list),
+            today_fu_count=len(all_today),
+            missed_count=len(all_missed),
             upcoming_count=len(upcoming_fu_list),
             today_fu=today_fu_list, missed_fu=missed_fu_list, upcoming_fu=upcoming_fu_list,
             acc_c=acc_c, acc_a=fmt(acc_a), sr_c=sr_c, sr_a=fmt(sr_a),
