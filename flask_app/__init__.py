@@ -74,6 +74,7 @@ def create_app():
     from flask_app.routes.internal_tasks import internal_tasks_bp
     app.register_blueprint(internal_tasks_bp)
 
+    import secrets
     from flask import request, session, abort, redirect, url_for
     from db import fetchone
     @app.before_request
@@ -86,6 +87,8 @@ def create_app():
             return redirect(url_for("auth.login"))
         session["role"] = user["role"]
         session["module_access"] = user["module_access"]
+        if user["module_access"] in ("task","both"):
+            session.setdefault("task_csrf", secrets.token_urlsafe(32))
         endpoint = request.endpoint or ""
         if endpoint.startswith("internal_tasks.") and user["module_access"] == "payment":
             abort(403)
