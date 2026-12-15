@@ -2,7 +2,7 @@ import secrets
 from io import BytesIO
 from werkzeug.utils import secure_filename
 from flask import send_file
-from datetime import date
+from datetime import date, time, datetime, timezone, timedelta
 from uuid import uuid4
 from flask import Blueprint, request, session, abort, jsonify, render_template
 from psycopg2.extras import RealDictCursor, Json
@@ -97,10 +97,15 @@ def listing():
     rows = fetchall("SELECT t.*,u.username AS assignee,c.username AS creator,c.role AS creator_role,(SELECT COUNT(*) FROM internal_task_comments m WHERE m.task_id=t.id AND m.author_id<>%s AND m.id>COALESCE((SELECT rr.last_read_comment_id FROM internal_task_read_receipts rr WHERE rr.task_id=t.id AND rr.user_id=%s),0)) AS unread_count,(SELECT COUNT(*) FROM internal_task_comments m WHERE m.task_id=t.id) AS remark_count,(SELECT MAX(m.created_at) FROM internal_task_comments m WHERE m.task_id=t.id) AS last_remark_at FROM internal_tasks t LEFT JOIN users u ON u.id=t.assignee_id LEFT JOIN users c ON c.id=t.creator_id WHERE " + " AND ".join(where) + " ORDER BY t.due_date NULLS LAST,t.id DESC", (uid,uid,*params))
     schedules = fetchall("SELECT * FROM internal_task_recurrences WHERE creator_id=%s OR assignee_id=%s ORDER BY id DESC", (uid,uid))
     users = fetchall("SELECT id,username,role FROM users WHERE is_active AND module_access IN ('task','both') ORDER BY username")
-    today=today_ist()
+    now=datetime.now(timezone(timedelta(hours=5,minutes=30)))
+    today=now.date()
+    for r in schedules:
+        if r.get("reminder_time") is not None: r["reminder_time"]=r["reminder_time"].strftime("%H:%M")
     for t in rows:
+        if t.get("reminder_time") is not None: t["reminder_time"]=t["reminder_time"].strftime("%H:%M")
         dates=[v for v in (t["due_date"],t["next_followup_date"]) if v is not None]
         t["work_bucket"] = ("done" if t["archived_at"] else "approval" if t["status"]=="Completed" else "today" if today in dates else "overdue" if any(v<today for v in dates) else "pending")
+        t["reminder_due"]=bool(t["work_bucket"] in ("today","overdue") and t["next_followup_date"] and (t["next_followup_date"]<today or (t["next_followup_date"]==today and (not t["reminder_time"] or t["reminder_time"]<=now.strftime("%H:%M")))))
     response=jsonify(tasks=rows,schedules=schedules,users=users,owner=owner,user_id=uid,csrf=session["task_csrf"],today=today_ist().isoformat())
     response.headers["Cache-Control"]="no-store"
     return response
@@ -115,6 +120,9 @@ def create():
         reminder = date.fromisoformat(data["next_followup_date"]) if data.get("next_followup_date") else None
         start = date.fromisoformat(data["start_date"]) if data.get("start_date") else due
         interval = int(data.get("repeat_interval",1))
+        reminder_time=time.fromisoformat(data["reminder_time"]) if frequency and data.get("reminder_time") else None
+        if reminder_time and reminder_time.tzinfo is not None: raise ValueError()
+        if frequency and reminder is None: reminder=start
         end = date.fromisoformat(data["end_date"]) if data.get("end_date") else None
         if frequency and (not start or frequency not in ("day","week","month","year") or not 1<=interval<=365 or (end and end<start)):
             raise ValueError()
@@ -136,10 +144,10 @@ def create():
                 if frequency:
                     from recurring_task_scheduler import next_occurrence
                     nxt=next_occurrence(start,start,frequency,interval)
-                    cur.execute("""INSERT INTO internal_task_recurrences(title,description,related_party,priority,assignee_id,creator_id,frequency,repeat_interval,first_due_date,next_due_date,end_date,active,assignment_group,deadline_offset_days,reminder_offset_days,phase2_dates) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true) RETURNING id""",(title,description,party,priority,assignee,uid,frequency,interval,start,nxt,end,not end or nxt<=end,group,(due-start).days if due else None,(reminder-start).days if reminder else None))
+                    cur.execute("""INSERT INTO internal_task_recurrences(title,description,related_party,priority,assignee_id,creator_id,frequency,repeat_interval,first_due_date,next_due_date,end_date,active,assignment_group,deadline_offset_days,reminder_offset_days,phase2_dates,reminder_time) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true,%s) RETURNING id""",(title,description,party,priority,assignee,uid,frequency,interval,start,nxt,end,not end or nxt<=end,group,(due-start).days if due else None,(reminder-start).days if reminder else None,reminder_time))
                     recurrence=cur.fetchone()["id"]
                     history(cur,None,uid,"Schedule created",recurrence=recurrence)
-                cur.execute("""INSERT INTO internal_tasks(title,description,related_party,priority,due_date,assignee_id,creator_id,recurrence_id,occurrence_date,next_followup_date,assignment_group) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",(title,description,party,priority,due,assignee,uid,recurrence,start if recurrence else None,reminder,group))
+                cur.execute("""INSERT INTO internal_tasks(title,description,related_party,priority,due_date,assignee_id,creator_id,recurrence_id,occurrence_date,next_followup_date,assignment_group,reminder_time) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",(title,description,party,priority,due,assignee,uid,recurrence,start if recurrence else None,reminder,group,reminder_time))
                 task=cur.fetchone()["id"]
                 ids.append(task)
                 history(cur,task,uid,"Created",recurrence=recurrence)
@@ -154,6 +162,7 @@ def detail(task_id):
             cur.execute("SELECT c.*,u.username,u.role FROM internal_task_comments c LEFT JOIN users u ON u.id=c.author_id WHERE task_id=%s ORDER BY c.id",(task_id,))
             comments=cur.fetchall()
             cur.execute("SELECT id,filename,octet_length(content) AS size,uploader_id,created_at FROM internal_task_attachments WHERE task_id=%s ORDER BY id",(task_id,))
+            if task.get("reminder_time") is not None: task["reminder_time"]=task["reminder_time"].strftime("%H:%M")
             return jsonify(task=task,comments=comments,attachments=cur.fetchall(),history=[])
 
 @internal_tasks_bp.post("/<int:task_id>/update")
@@ -170,10 +179,23 @@ def update(task_id):
                 cur.execute("INSERT INTO internal_task_read_receipts(task_id,user_id,last_read_comment_id) SELECT %s,%s,COALESCE(MAX(id),0) FROM internal_task_comments WHERE task_id=%s AND id<=%s ON CONFLICT(task_id,user_id) DO UPDATE SET last_read_comment_id=GREATEST(internal_task_read_receipts.last_read_comment_id,EXCLUDED.last_read_comment_id),updated_at=now()", (task_id,uid,task_id,last))
                 return jsonify(ok=True)
             if t["archived_at"]: abort(409)
-            if action=="comment":
+            if action in ("comment","status","progress") and "next_followup_date" in data:
+                try: next_date=date.fromisoformat(data["next_followup_date"]) if data["next_followup_date"] else None
+                except (ValueError,TypeError): abort(400)
+                if next_date!=t["next_followup_date"]:
+                    cur.execute("UPDATE internal_tasks SET next_followup_date=%s,updated_at=now() WHERE id=%s",(next_date,task_id))
+                    history(cur,task_id,uid,"Next follow-up changed",{"from":str(t["next_followup_date"] or ""),"to":str(next_date or "")})
+            if action in ("comment","progress"):
+                if "status" in data:
+                    stage=data["status"]
+                    if stage not in STATUSES: abort(400)
+                    if stage!=t["status"]:
+                        if t["status"]=="Completed" and t["creator_id"]!=uid: abort(403)
+                        cur.execute("UPDATE internal_tasks SET status=%s,completed_at=CASE WHEN %s='Completed' THEN now() ELSE NULL END,completed_by=%s,updated_at=now() WHERE id=%s",(stage,stage,uid if stage=="Completed" else None,task_id))
+                        history(cur,task_id,uid,"Status changed",{"from":t["status"],"to":stage})
                 body=data.get("body","")
                 attachment=optional_attachment()
-                if not isinstance(body,str) or len(body.strip())>10000 or (not body.strip() and not attachment): abort(400)
+                if not isinstance(body,str) or len(body.strip())>10000 or (not body.strip() and not attachment and action!="progress"): abort(400)
                 if body.strip():
                     cur.execute("INSERT INTO internal_task_comments(task_id,author_id,body) VALUES (%s,%s,%s)",(task_id,uid,body.strip()))
                     history(cur,task_id,uid,"Comment added")
