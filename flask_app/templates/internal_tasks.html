@@ -17,7 +17,7 @@
 <input id="due-filter" type="date" class="border rounded p-2" aria-label="Due date filter">
 <button id="new-task" class="bg-blue-600 text-white rounded px-4 py-2">+ Create Task</button>
 </div>
-<div class="overflow-x-auto bg-white border rounded-xl"><table class="w-full text-sm"><thead class="bg-slate-100 text-left"><tr><th class="p-3">Task</th><th>Given by</th><th>Assignee</th><th class="whitespace-nowrap">Next Follow-up Date</th><th>Due date</th><th>Priority</th><th>Status</th><th></th></tr></thead><tbody id="task-rows"></tbody></table></div>
+<div id="task-list-count" class="text-sm text-slate-500 mb-2"></div><div id="task-rows" class="bg-white border border-slate-200 rounded-xl overflow-hidden"></div>
 <h2 class="font-bold text-lg mt-6 mb-2">Recurring Tasks</h2><div id="schedules" class="space-y-2"></div>
 <dialog id="task-form-dialog" class="rounded-xl p-5 w-full max-w-lg shadow-xl" style="max-height:90vh;overflow-y:auto"><form id="task-form" class="space-y-3"><h2 id="form-title" class="font-bold text-lg">Create Task</h2>
 <label class="block">Title<input name="title" required maxlength="250" class="block border rounded p-2 w-full"></label>
@@ -56,7 +56,43 @@ function category(t){return String(t.creator_id)===String(t.assignee_id)?'Self':
 function render(){const rows=data.tasks;const open=rows.filter(t=>!t.archived_at&&t.status!=='Completed');const counts=[['Open Tasks',open.length],['Overdue',open.filter(t=>t.work_bucket==='overdue').length],['Today',open.filter(t=>t.work_bucket==='today').length],['Unread Remarks',rows.reduce((n,t)=>n+Number(t.unread_count||0),0)],['Awaiting Approval',rows.filter(t=>!t.archived_at&&t.status==='Completed').length],['Today’s Reminders',open.filter(t=>iso(t.next_followup_date)===data.today).length]];$('task-counts').replaceChildren(...counts.map(([label,n])=>{const e=node('button','','text-left border rounded-xl p-4 '+(label==='Today'?'bg-blue-700 text-white':label==='Open Tasks'?'bg-green-100 text-green-900':label==='Overdue'?'bg-red-100 text-red-800':'bg-white'));e.type='button';e.onclick=()=>{$('status-filter').value=label==='Open Tasks'?'Open':label==='Awaiting Approval'?'Completed':label;render();};e.append(node('div',label,label==='Today'?'text-white':label==='Open Tasks'?'text-green-800':'text-slate-600'),node('strong',n,'text-2xl'));return e;}));
 const q=$('search').value.toLowerCase(),s=$('status-filter').value,p=$('priority-filter').value,d=$('due-filter').value;
 const filtered=rows.filter(t=>(!$('category').value||category(t)===$('category').value)&&(!$('giver').value||String(t.creator_id)===$('giver').value)&&(t.title+' '+(t.assignee||'')).toLowerCase().includes(q)&&(!$('assignee-filter').value||String(t.assignee_id)===$('assignee-filter').value)&&(!p||t.priority===p)&&(!d||iso(t.due_date)===d)&&(!s||(s==='TodayQueue'?['today','overdue'].includes(t.work_bucket):s==='Open'?!t.archived_at&&t.status!=='Completed':s==='Unread Remarks'?Number(t.unread_count)>0:s==='Overdue'?t.work_bucket==='overdue':s==='Today'?t.work_bucket==='today':s==='Due Today'?t.status!=='Completed'&&iso(t.due_date)===data.today:s==='Today’s Reminders'?t.status!=='Completed'&&iso(t.next_followup_date)===data.today:t.status===s))).sort((a,b)=>({today:0,overdue:1}[a.work_bucket]??2)-({today:0,overdue:1}[b.work_bucket]??2));
-$('task-rows').replaceChildren();for(const t of filtered){const tr=node('tr','','border-t '+(category(t)==='Owner'?'bg-orange-50':category(t)==='Self'?'bg-green-50':'bg-blue-50')+(Number(t.unread_count)?' ring-2 ring-inset ring-amber-400 font-semibold':''));const heading=node('td','','p-3');const title=btn(category(t)+' · '+t.title+(t.recurrence_id?' (Recurring)':''),()=>detail(t.id));title.className='text-left font-semibold text-slate-800 hover:underline';heading.append(title);if(t.work_bucket==='today'){tr.style.background='#ffff66';heading.append(node('span',' TODAY','ml-2 text-xs font-bold text-slate-900'));}else if(t.work_bucket==='overdue'){tr.style.background='#fee2e2';heading.append(node('span',' OVERDUE','ml-2 text-xs font-bold text-red-800'));}if(Number(t.unread_count)>0){tr.style.borderLeft='4px solid #dc2626';const badge=btn('🔔 '+t.unread_count,()=>detail(t.id));badge.className='inline-flex items-center ml-2 rounded-full bg-red-600 text-white px-2 py-1 text-xs font-bold';badge.style.cssText='background:#dc2626;color:white;display:inline-flex;align-items:center;gap:4px;padding:4px 9px;border-radius:999px;font-weight:700;margin-left:8px';badge.title=t.unread_count+' unread remarks';badge.setAttribute('aria-label',badge.title);heading.append(badge);}else if(Number(t.remark_count)>0){const badge=btn('💬 '+t.remark_count,()=>detail(t.id));badge.style.cssText='background:#dbeafe;color:#1d4ed8;display:inline-flex;align-items:center;padding:4px 9px;border-radius:999px;font-weight:700;margin-left:8px';badge.title=t.remark_count+' saved remarks';heading.append(badge);}tr.append(heading);for(const v of [t.creator,t.assignee,displayDate(t.next_followup_date)+(t.reminder_time?' '+t.reminder_time+' IST':'')+(t.reminder_due?' • Reminder due':''),displayDate(t.due_date),t.priority,t.archived_at?'Done':t.status==='Completed'?'Awaiting Approval':t.status])tr.append(node('td',v,'p-3'));const cell=node('td','','p-3 space-y-1');cell.append(btn('View',()=>detail(t.id)));if(!t.archived_at&&isGiver(t)){cell.append(doneButton(t));}tr.append(cell);$('task-rows').append(tr);}if(!filtered.length){const tr=node('tr');const td=node('td','No matching tasks','p-6 text-center');td.colSpan=8;tr.append(td);$('task-rows').append(tr);}
+$('task-list-count').textContent='Showing '+filtered.length+' task(s)';
+$('task-rows').replaceChildren();
+for(const t of filtered){
+ const item=node('article','','flex flex-wrap md:flex-nowrap items-start gap-3 px-4 py-3 border-b border-slate-100 last:border-b-0');
+ if(t.work_bucket==='today')item.style.background='#ffff66';
+ else if(t.work_bucket==='overdue')item.style.background='#fee2e2';
+ else if(t.work_bucket==='pending')item.style.background='#f0fdf4';
+ if(Number(t.unread_count)>0)item.style.borderLeft='4px solid #dc2626';
+ const dot=node('span','','shrink-0 rounded-full mt-2');dot.style.cssText='width:8px;height:8px;background:'+(t.work_bucket==='overdue'?'#dc2626':t.work_bucket==='today'?'#d97706':'#16a34a');
+ const content=node('div','','flex-1 min-w-0');
+ const heading=node('div','','flex flex-wrap gap-2 items-center');
+ const title=btn(t.title,()=>detail(t.id));title.className='text-left font-extrabold text-sm text-slate-900 hover:underline break-words';heading.append(title);
+ if(t.recurrence_id)heading.append(node('span','Recurring','text-xs font-semibold text-slate-600'));
+ heading.append(node('span',category(t),'text-xs font-semibold text-slate-600'));
+ if(Number(t.unread_count)>0||Number(t.remark_count)>0){
+  const unread=Number(t.unread_count)>0;const badge=btn((unread?'🔔 ':'💬 ')+(unread?t.unread_count:t.remark_count),()=>detail(t.id));
+  badge.style.cssText='background:'+(unread?'#dc2626':'#dbeafe')+';color:'+(unread?'white':'#1d4ed8')+';padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700';
+  badge.title=unread?t.unread_count+' unread remarks':t.remark_count+' saved remarks';badge.setAttribute('aria-label',badge.title);heading.append(badge);
+ }
+ content.append(heading,node('div','Given by: '+(t.creator||'—')+' · Assigned to: '+(t.assignee||'—'),'text-xs text-slate-600 mt-1'));
+ const dates='Next follow-up: '+displayDate(t.next_followup_date)+(t.reminder_time?' '+t.reminder_time+' IST':'')+' · Due: '+displayDate(t.due_date)+(t.reminder_due?' · Reminder due':'');
+ content.append(node('div',dates,'text-xs font-semibold mt-1 '+(t.work_bucket==='overdue'?'text-red-800':'text-slate-800')));
+ if(t.last_remark){
+  const msg=node('div','','mt-1');
+  msg.append(node('div',t.last_remark,(Number(t.unread_count)>0?'font-bold ':'font-semibold ')+'text-sm text-slate-900 whitespace-pre-wrap break-words'));
+  const stamp=t.last_remark_created_at?new Date(t.last_remark_created_at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}):'';
+  msg.append(node('div','Latest remark · '+(t.last_remark_author||'User')+(stamp?' · '+stamp:''),'text-xs text-slate-600 mt-1'));content.append(msg);
+ }else if(t.description){content.append(node('div',t.description,'text-sm italic text-slate-700 whitespace-pre-wrap break-words mt-1'));}
+ else content.append(node('div','No remarks yet','text-xs text-slate-500 mt-1'));
+ const actions=node('div','','flex flex-wrap items-center gap-2 md:justify-end');
+ actions.append(node('span',t.priority,'rounded px-2 py-1 text-xs font-semibold bg-white text-slate-700'),node('span',t.archived_at?'Done':t.status==='Completed'?'Awaiting Approval':t.status,'rounded px-2 py-1 text-xs font-semibold bg-white text-slate-700'));
+ if(t.work_bucket==='today'||t.work_bucket==='overdue')actions.append(node('span',t.work_bucket==='today'?'TODAY':'OVERDUE','text-xs font-bold '+(t.work_bucket==='today'?'text-slate-900':'text-red-800')));
+ actions.append(btn(t.archived_at?'View':'Tap to update →',()=>detail(t.id)));
+ if(!t.archived_at&&isGiver(t))actions.append(doneButton(t));
+ item.append(dot,content,actions);$('task-rows').append(item);
+}
+if(!filtered.length)$('task-rows').append(node('p','No matching tasks','p-6 text-center text-slate-500'));
 $('schedules').replaceChildren();for(const s of data.schedules){const e=node('div','','border bg-white rounded p-3 flex flex-wrap gap-3 items-center');e.append(node('strong',s.title),node('span','Every '+s.repeat_interval+' '+s.frequency+' | Next: '+iso(s.next_due_date)+(s.reminder_time?' | '+s.reminder_time+' IST':'')+' | '+(s.active?'Active':'Stopped/ended')));if(s.active&&Number(s.creator_id)===Number(data.user_id))e.append(btn('Edit Schedule',()=>openSchedule(s)),btn('Stop future tasks',async()=>{if(confirm('Stop future occurrences? Existing tasks remain.')){await api('/schedule/'+s.id+'/stop',{});await load();}}));$('schedules').append(e);}if(!data.schedules.length)$('schedules').append(node('p','No recurring schedules.'));
 }
 function openSchedule(s){editingSchedule=s;sf.reset();for(const k of ['title','description','priority','frequency','reminder_time'])sf.elements[k].value=s[k]||'';sf.elements.next_due_date.value=iso(s.next_due_date);sf.elements.end_date.value=iso(s.end_date);$('schedule-interval-note').textContent=Number(s.repeat_interval)>1?'Existing interval: every '+s.repeat_interval+' '+s.frequency+'(s). Preserved unless frequency changes.':'';sd.showModal();}
