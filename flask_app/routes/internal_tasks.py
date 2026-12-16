@@ -117,12 +117,11 @@ def create():
     title, description, party, priority, due = fields(data)
     frequency = data.get("frequency", "")
     try:
-        reminder = date.fromisoformat(data["next_followup_date"]) if data.get("next_followup_date") else None
+        reminder = date.fromisoformat(data["next_followup_date"])
         start = date.fromisoformat(data["start_date"]) if data.get("start_date") else due
         interval = int(data.get("repeat_interval",1))
         reminder_time=time.fromisoformat(data["reminder_time"]) if frequency and data.get("reminder_time") else None
         if reminder_time and reminder_time.tzinfo is not None: raise ValueError()
-        if frequency and reminder is None: reminder=start
         end = date.fromisoformat(data["end_date"]) if data.get("end_date") else None
         if frequency and (not start or frequency not in ("day","week","month","year") or not 1<=interval<=365 or (end and end<start)):
             raise ValueError()
@@ -179,12 +178,16 @@ def update(task_id):
                 cur.execute("INSERT INTO internal_task_read_receipts(task_id,user_id,last_read_comment_id) SELECT %s,%s,COALESCE(MAX(id),0) FROM internal_task_comments WHERE task_id=%s AND id<=%s ON CONFLICT(task_id,user_id) DO UPDATE SET last_read_comment_id=GREATEST(internal_task_read_receipts.last_read_comment_id,EXCLUDED.last_read_comment_id),updated_at=now()", (task_id,uid,task_id,last))
                 return jsonify(ok=True)
             if t["archived_at"]: abort(409)
-            if action in ("comment","status","progress") and "next_followup_date" in data:
-                try: next_date=date.fromisoformat(data["next_followup_date"]) if data["next_followup_date"] else None
-                except (ValueError,TypeError): abort(400)
-                if next_date!=t["next_followup_date"]:
-                    cur.execute("UPDATE internal_tasks SET next_followup_date=%s,updated_at=now() WHERE id=%s",(next_date,task_id))
-                    history(cur,task_id,uid,"Next follow-up changed",{"from":str(t["next_followup_date"] or ""),"to":str(next_date or "")})
+            if action in ("comment","status","progress"):
+                if "next_followup_date" in data:
+                    if t["creator_id"]!=uid: abort(403)
+                    try: next_date=date.fromisoformat(data["next_followup_date"])
+                    except (ValueError,TypeError): abort(400)
+                    if next_date!=t["next_followup_date"]:
+                        cur.execute("UPDATE internal_tasks SET next_followup_date=%s,updated_at=now() WHERE id=%s",(next_date,task_id))
+                        history(cur,task_id,uid,"Next follow-up changed",{"from":str(t["next_followup_date"] or ""),"to":str(next_date)})
+                elif action=="progress" and t["creator_id"]==uid and t["next_followup_date"] is None:
+                    abort(400)
             if action in ("comment","progress"):
                 if "status" in data:
                     stage=data["status"]
@@ -214,8 +217,8 @@ def update(task_id):
                 assignee=active_assignee(cur,data.get("assignee_id",t["assignee_id"]))
                 if assignee!=t["assignee_id"]: abort(400)
                 try:
-                    reminder=date.fromisoformat(data["next_followup_date"]) if data.get("next_followup_date") else None
-                except (ValueError,TypeError): abort(400)
+                    reminder=date.fromisoformat(data["next_followup_date"])
+                except (ValueError,TypeError,KeyError): abort(400)
                 cur.execute("UPDATE internal_tasks SET title=%s,description=%s,related_party=%s,priority=%s,due_date=%s,assignee_id=%s,next_followup_date=%s,updated_at=now() WHERE id=%s",(title,description,party,priority,due,assignee,reminder,task_id))
                 history(cur,task_id,uid,"Edited",{"before":{k:str(t[k]) for k in ("title","description","related_party","priority","due_date","assignee_id")},"after":{"title":title,"description":description,"related_party":party,"priority":priority,"due_date":str(due),"assignee_id":assignee}})
                 if attachment: save_attachment(cur,task_id,uid,attachment)
