@@ -60,7 +60,7 @@ def generate_due(today=None):
                     """, (r["title"],r["description"],r["related_party"],r["assignee_id"],
                           r["creator_id"],r["priority"],
                           (due+timedelta(days=r["deadline_offset_days"]) if r["deadline_offset_days"] is not None else None) if r["phase2_dates"] else due,
-                          r["id"],due, due+timedelta(days=r["reminder_offset_days"]) if r["reminder_offset_days"] is not None else None,r["assignment_group"],r["reminder_time"]))
+                          r["id"],due, due+timedelta(days=r["reminder_offset_days"]) if r["reminder_offset_days"] is not None else due,r["assignment_group"],r["reminder_time"]))
                     row = cur.fetchone()
                     if row:
                         cur.execute("""
