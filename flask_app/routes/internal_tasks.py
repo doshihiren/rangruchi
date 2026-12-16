@@ -243,7 +243,8 @@ def edit_schedule(schedule_id):
             cur.execute("SELECT * FROM internal_task_recurrences WHERE id=%s FOR UPDATE",(schedule_id,))
             r=cur.fetchone()
             if not r or r["creator_id"]!=uid: abort(404)
-            if not r["active"]: abort(409)
+            active=data.get("active",r["active"])
+            if not isinstance(active,bool): abort(400)
             try:
                 title=data.get("title",r["title"]).strip()
                 description=data.get("description",r["description"] or "").strip()
@@ -255,11 +256,11 @@ def edit_schedule(schedule_id):
                 reminder=time.fromisoformat(data["reminder_time"]) if data.get("reminder_time") else None
                 if not 1<=len(title)<=250 or len(description)>10000 or priority not in PRIORITIES or frequency not in ("day","week","month","year") or not 1<=interval<=365 or (reminder and reminder.tzinfo is not None):
                     raise ValueError()
-                if end and end<next_date: raise ValueError()
+                if active and end and end<next_date: raise ValueError()
                 # Do not allow reusing dates already generated or silently skipping past work.
                 cur.execute("SELECT MAX(occurrence_date) AS latest FROM internal_tasks WHERE recurrence_id=%s",(schedule_id,))
                 latest=cur.fetchone()["latest"]
-                if next_date!=r["next_due_date"] and (next_date<today_ist() or (latest and next_date<=latest)):
+                if (next_date!=r["next_due_date"] or (active and not r["active"])) and (next_date<today_ist() or (latest and next_date<=latest)):
                     raise ValueError()
             except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
                 abort(400)
@@ -268,8 +269,8 @@ def edit_schedule(schedule_id):
             # without a reminder date gets a same-day reminder.
             offset=r["reminder_offset_days"]
             if reminder and offset is None: offset=0
-            cur.execute("""UPDATE internal_task_recurrences SET title=%s,description=%s,priority=%s,frequency=%s,repeat_interval=%s,first_due_date=%s,next_due_date=%s,end_date=%s,reminder_time=%s,reminder_offset_days=%s,updated_at=now() WHERE id=%s""",(title,description,priority,frequency,interval,anchor,next_date,end,reminder,offset,schedule_id))
-            history(cur,None,uid,"Schedule edited",{"frequency":frequency,"repeat_interval":interval,"next_due_date":str(next_date),"end_date":str(end or ""),"reminder_time":str(reminder or "")},recurrence=schedule_id)
+            cur.execute("""UPDATE internal_task_recurrences SET title=%s,description=%s,priority=%s,frequency=%s,repeat_interval=%s,first_due_date=%s,next_due_date=%s,end_date=%s,reminder_time=%s,reminder_offset_days=%s,active=%s,updated_at=now() WHERE id=%s""",(title,description,priority,frequency,interval,anchor,next_date,end,reminder,offset,active,schedule_id))
+            history(cur,None,uid,"Schedule edited",{"active":active,"frequency":frequency,"repeat_interval":interval,"next_due_date":str(next_date),"end_date":str(end or ""),"reminder_time":str(reminder or "")},recurrence=schedule_id)
     return jsonify(ok=True)
 
 @internal_tasks_bp.post("/schedule/<int:schedule_id>/stop")
