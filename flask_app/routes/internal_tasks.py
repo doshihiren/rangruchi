@@ -73,7 +73,7 @@ def locked_task(cur, task_id):
     uid, owner = actor()
     cur.execute("SELECT * FROM internal_tasks WHERE id=%s FOR UPDATE", (task_id,))
     t = cur.fetchone()
-    if not t or uid not in (t["assignee_id"],t["creator_id"]):
+    if not t or t["archived_at"] or uid not in (t["assignee_id"],t["creator_id"]):
         abort(404)
     return t
 
@@ -91,11 +91,11 @@ def listing():
         where.append("t.assignee_id=%s"); params.append(uid)
     elif scope == "created":
         where.append("t.creator_id=%s"); params.append(uid)
-    elif scope not in ("all","archived","done"):
+    elif scope != "all":
         abort(400)
-    where.append("t.archived_at IS NOT NULL" if scope in ("archived","done") else "t.archived_at IS NULL")
+    where.append("t.archived_at IS NULL")
     rows = fetchall("SELECT t.*,u.username AS assignee,c.username AS creator,c.role AS creator_role,(SELECT COUNT(*) FROM internal_task_comments m WHERE m.task_id=t.id AND m.author_id<>%s AND m.id>COALESCE((SELECT rr.last_read_comment_id FROM internal_task_read_receipts rr WHERE rr.task_id=t.id AND rr.user_id=%s),0)) AS unread_count,(SELECT COUNT(*) FROM internal_task_comments m WHERE m.task_id=t.id) AS remark_count,(SELECT MAX(m.created_at) FROM internal_task_comments m WHERE m.task_id=t.id) AS last_remark_at,latest_remark.body AS last_remark,latest_remark.username AS last_remark_author,latest_remark.created_at AS last_remark_created_at FROM internal_tasks t LEFT JOIN users u ON u.id=t.assignee_id LEFT JOIN users c ON c.id=t.creator_id LEFT JOIN LATERAL (SELECT m.body,mu.username,m.created_at FROM internal_task_comments m LEFT JOIN users mu ON mu.id=m.author_id WHERE m.task_id=t.id ORDER BY m.id DESC LIMIT 1) latest_remark ON TRUE WHERE " + " AND ".join(where) + " ORDER BY t.due_date NULLS LAST,t.id DESC", (uid,uid,*params))
-    schedules = fetchall("SELECT * FROM internal_task_recurrences WHERE creator_id=%s OR assignee_id=%s ORDER BY id DESC", (uid,uid))
+    schedules = fetchall("SELECT * FROM internal_task_recurrences WHERE active AND (creator_id=%s OR assignee_id=%s) ORDER BY id DESC", (uid,uid))
     users = fetchall("SELECT id,username,role FROM users WHERE is_active AND module_access IN ('task','both') ORDER BY username")
     now=datetime.now(timezone(timedelta(hours=5,minutes=30)))
     today=now.date()
