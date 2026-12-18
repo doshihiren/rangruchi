@@ -222,6 +222,16 @@ def update(task_id):
                 cur.execute("UPDATE internal_tasks SET title=%s,description=%s,related_party=%s,priority=%s,due_date=%s,assignee_id=%s,next_followup_date=%s,updated_at=now() WHERE id=%s",(title,description,party,priority,due,assignee,reminder,task_id))
                 history(cur,task_id,uid,"Edited",{"before":{k:str(t[k]) for k in ("title","description","related_party","priority","due_date","assignee_id")},"after":{"title":title,"description":description,"related_party":party,"priority":priority,"due_date":str(due),"assignee_id":assignee}})
                 if attachment: save_attachment(cur,task_id,uid,attachment)
+            elif action=="done_stop_recurrence":
+                if t["creator_id"]!=uid: abort(403)
+                if not t["recurrence_id"]: abort(400)
+                cur.execute("SELECT * FROM internal_task_recurrences WHERE id=%s FOR UPDATE",(t["recurrence_id"],))
+                r=cur.fetchone()
+                if not r or r["creator_id"]!=uid: abort(403)
+                cur.execute("UPDATE internal_task_recurrences SET active=false,updated_at=now() WHERE id=%s",(r["id"],))
+                cur.execute("UPDATE internal_tasks SET archived_at=now(),archived_by=%s,updated_at=now() WHERE id=%s",(uid,task_id))
+                history(cur,task_id,uid,"Done and recurrence stopped",{"previous_status":t["status"],"direct_closure":t["status"]!="Completed"},recurrence=r["id"])
+                history(cur,None,uid,"Schedule stopped",recurrence=r["id"])
             elif action in ("archive","done"):
                 if t["creator_id"]!=uid: abort(403)
                 cur.execute("UPDATE internal_tasks SET archived_at=now(),archived_by=%s,updated_at=now() WHERE id=%s",(uid,task_id))
