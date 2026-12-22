@@ -126,7 +126,10 @@ $('repeat-options').hidden=!creatingRecurring;
 for(const name of ['frequency','start_date','repeat_interval','reminder_time','end_date'])form.elements[name].disabled=!creatingRecurring;
 form.elements.frequency.required=creatingRecurring;
 form.elements.start_date.required=creatingRecurring;
-if(creatingRecurring)form.elements.reminder_time.value='09:00';
+if(creatingRecurring){
+    form.elements.start_date.value=data.today;
+    form.elements.reminder_time.value='09:00';
+}
 $('next-followup-field').style.display=recurringMode?'none':'';
 form.elements.next_followup_date.disabled=recurringMode;
 form.elements.next_followup_date.required=!recurringMode;
