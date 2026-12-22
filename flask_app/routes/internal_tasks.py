@@ -117,7 +117,7 @@ def create():
     title, description, party, priority, due = fields(data)
     frequency = data.get("frequency", "")
     try:
-        reminder = date.fromisoformat(data["next_followup_date"])
+        reminder = date.fromisoformat(data["next_followup_date"]) if data.get("next_followup_date") else None
         start = date.fromisoformat(data["start_date"]) if data.get("start_date") else due
         interval = int(data.get("repeat_interval",1))
         reminder_time=time.fromisoformat(data["reminder_time"]) if frequency and data.get("reminder_time") else None
@@ -125,6 +125,9 @@ def create():
         end = date.fromisoformat(data["end_date"]) if data.get("end_date") else None
         if frequency and (not start or frequency not in ("day","week","month","year") or not 1<=interval<=365 or (end and end<start)):
             raise ValueError()
+        if reminder is None:
+            if not frequency: raise ValueError()
+            reminder = start
         selected = data.get("assignee_ids", [data.get("assignee_id",uid)])
         if not isinstance(selected,list) or not 1<=len(selected)<=100:
             raise ValueError()
@@ -186,7 +189,7 @@ def update(task_id):
                     if next_date!=t["next_followup_date"]:
                         cur.execute("UPDATE internal_tasks SET next_followup_date=%s,updated_at=now() WHERE id=%s",(next_date,task_id))
                         history(cur,task_id,uid,"Next follow-up changed",{"from":str(t["next_followup_date"] or ""),"to":str(next_date)})
-                elif action=="progress" and t["creator_id"]==uid and t["next_followup_date"] is None:
+                elif action=="progress" and t["creator_id"]==uid and not t["recurrence_id"] and t["next_followup_date"] is None:
                     abort(400)
             if action in ("comment","progress"):
                 if "status" in data:
@@ -217,7 +220,8 @@ def update(task_id):
                 assignee=active_assignee(cur,data.get("assignee_id",t["assignee_id"]))
                 if assignee!=t["assignee_id"]: abort(400)
                 try:
-                    reminder=date.fromisoformat(data["next_followup_date"])
+                    reminder=date.fromisoformat(data["next_followup_date"]) if data.get("next_followup_date") else (t["next_followup_date"] if t["recurrence_id"] else None)
+                    if reminder is None and not t["recurrence_id"]: raise ValueError()
                 except (ValueError,TypeError,KeyError): abort(400)
                 cur.execute("UPDATE internal_tasks SET title=%s,description=%s,related_party=%s,priority=%s,due_date=%s,assignee_id=%s,next_followup_date=%s,updated_at=now() WHERE id=%s",(title,description,party,priority,due,assignee,reminder,task_id))
                 history(cur,task_id,uid,"Edited",{"before":{k:str(t[k]) for k in ("title","description","related_party","priority","due_date","assignee_id")},"after":{"title":title,"description":description,"related_party":party,"priority":priority,"due_date":str(due),"assignee_id":assignee}})
